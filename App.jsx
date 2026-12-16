@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft, ArrowUpRight, Bell, Check, CheckCheck,
-  CircleHelp, Copy, File, FileText, Image, ImagePlus, Info, LogOut, Menu, MessageCircle, MoreHorizontal, Pin,
-  Mic, Paperclip, Plus, RefreshCw, Search, Send, Settings, Smile, Square, Trash2, UserRound, Users, X,
+  CircleHelp, Copy, File, FileText, Flag, Image, ImagePlus, Info, LogOut, Menu, MessageCircle, MoreHorizontal, Pin,
+  Mic, Paperclip, Plus, RefreshCw, Search, Send, Settings, ShieldCheck, Smile, Square, Trash2, UserRound, Users, X,
 } from 'lucide-react'
 import { createClient } from '@supabase/supabase-js'
 
@@ -407,6 +407,7 @@ function App() {
   const [databaseSetupRequired, setDatabaseSetupRequired] = useState(false)
   const [profile, setProfile] = useState(null)
   const [conversations, setConversations] = useState([])
+  const [publicGroups, setPublicGroups] = useState([])
   const [pinnedConversationIds, setPinnedConversationIds] = useState([])
   const [activeId, setActiveId] = useState(null)
   const [messages, setMessages] = useState([])
@@ -431,6 +432,8 @@ function App() {
   const [draft, setDraft] = useState('')
   const [replyTo, setReplyTo] = useState(null)
   const [showInfo, setShowInfo] = useState(false)
+  const [showGallery, setShowGallery] = useState(false)
+  const [galleryImages, setGalleryImages] = useState([])
   const [showEmoji, setShowEmoji] = useState(false)
   const [showAttach, setShowAttach] = useState(false)
   const [recording, setRecording] = useState(false)
@@ -441,6 +444,7 @@ function App() {
   const [showSettings, setShowSettings] = useState(() => window.location.hash.startsWith('#settings'))
   const [showGroup, setShowGroup] = useState(false)
   const [showMobileMenu, setShowMobileMenu] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('chatter-sidebar-collapsed') === 'true')
   const [pullRefreshProgress, setPullRefreshProgress] = useState(0)
   const [toast, setToast] = useState('')
   const [busy, setBusy] = useState(false)
@@ -479,6 +483,7 @@ function App() {
     if (recorderRef.current?.state === 'recording') discardVoiceRecording()
     setRecordedVoice(null)
   }, [activeId])
+  useEffect(() => { setShowGallery(false) }, [activeId])
 
   activeIdRef.current = activeId
   messagesRef.current = messages
@@ -486,6 +491,7 @@ function App() {
   useEffect(() => { notificationSoundEnabledRef.current = notificationSoundEnabled }, [notificationSoundEnabled])
 
   const activeConversation = conversations.find((conversation) => conversation.id === activeId)
+  const isPlatformAdmin = session?.user?.app_metadata?.platform_role === 'admin'
   const activeMember = activeConversation?.members?.find((member) => member.id !== session?.user?.id)
   const activeMemberIsFriend = Boolean(activeMember && friends.some((friend) => friend.id === activeMember.id))
   const activeMemberRequest = activeMember && friendRequests.find((request) =>
@@ -523,6 +529,18 @@ function App() {
       return
     }
     settingsTab.opener = null
+  }
+
+  function toggleSidebar() {
+    setSidebarCollapsed((current) => {
+      const next = !current
+      try {
+        localStorage.setItem('chatter-sidebar-collapsed', String(next))
+      } catch (error) {
+        notify(`Could not save sidebar preference: ${error.message}`)
+      }
+      return next
+    })
   }
 
   function closeSettingsPage() {
@@ -655,7 +673,7 @@ function App() {
     const [{ data: memberRows, error: convError }, { data: summaryRows, error: summaryError }, { data: friendRows, error: friendError },
       { data: requestRows, error: requestError }, { data: notificationRows, error: notificationError },
       { data: blockedRows, error: blockedError }] = await Promise.all([
-      supabase.from('conversation_members').select('conversation_id, conversations(id, name, description, avatar_url, is_group, created_by, updated_at, conversation_members(user_id, role, profiles(id, username, full_name, avatar_url, bio, show_online_status)))').eq('user_id', user.id),
+      supabase.from('conversation_members').select('conversation_id, conversations(id, name, description, avatar_url, is_group, is_public, created_by, updated_at, conversation_members(user_id, role, profiles(id, username, full_name, avatar_url, bio, show_online_status)))').eq('user_id', user.id),
       supabase.rpc('get_conversation_summaries'),
       supabase.from('friendships').select('user_id, friend_id, profiles!friendships_friend_id_fkey(id, username, full_name, avatar_url, bio, show_online_status)').eq('user_id', user.id),
       supabase.from('friend_requests')
@@ -726,6 +744,28 @@ function App() {
   }, [session, notify])
 
   useEffect(() => { if (session) loadWorkspace() }, [session, loadWorkspace])
+
+  useEffect(() => {
+    if (tab !== 'groups' || !session?.user?.id) return
+    let active = true
+    supabase.from('conversations')
+      .select('id, name, description, avatar_url, created_by, updated_at, is_public')
+      .eq('is_group', true)
+      .eq('is_public', true)
+      .order('updated_at', { ascending: false })
+      .limit(100)
+      .then(({ data, error }) => {
+        if (!active) return
+        if (error) {
+          notify(`Could not discover public groups: ${error.message}`)
+          return
+        }
+        setPublicGroups(data || [])
+      }).catch((error) => {
+        if (active) notify(`Could not discover public groups: ${error.message}`)
+      })
+    return () => { active = false }
+  }, [tab, session?.user?.id, notify])
 
   useEffect(() => {
     if (!session?.user || !supabase) return
@@ -1081,6 +1121,24 @@ function App() {
     notify(pinned ? 'Message pinned for everyone in this conversation.' : 'Message unpinned.')
   }
 
+  async function reportMessage(message) {
+    const reason = window.prompt('Why are you reporting this message?')
+    if (!reason?.trim()) return
+    try {
+      const { error } = await supabase.from('message_reports').insert({
+        message_id: message.id,
+        reason: reason.trim().slice(0, 500),
+      })
+      if (error) {
+        notify(error.code === '23505' ? 'You already reported this message.' : error.message)
+        return
+      }
+      notify('Message reported to the platform team.')
+    } catch (error) {
+      notify(`Could not report this message: ${error.message}`)
+    }
+  }
+
   async function searchConversation() {
     const term = window.prompt('Search in this conversation')
     if (!term?.trim() || !activeId) return
@@ -1110,6 +1168,27 @@ function App() {
     setMessages(context)
     setHasOlderMessages((before || []).length === 25)
     requestAnimationFrame(() => document.getElementById(`message-${match.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
+  }
+
+  async function openImageGallery() {
+    if (!activeId) return
+    const conversationId = activeId
+    const { data, error } = await supabase.from('messages')
+      .select('id,content,created_at,attachment_url')
+      .eq('conversation_id', conversationId)
+      .eq('type', 'image')
+      .is('deleted_at', null)
+      .order('created_at', { ascending: false })
+      .limit(100)
+    if (error) {
+      notify(`Could not load shared images: ${error.message}`)
+      return
+    }
+    if (activeId !== conversationId) return
+    const images = await addSignedAttachmentUrls(data || [], notify)
+    if (activeId !== conversationId) return
+    setGalleryImages(images)
+    setShowGallery(true)
   }
 
   async function openDirect(profileToOpen) {
@@ -1222,9 +1301,15 @@ function App() {
     notify(resultMessage)
   }
 
-  async function createGroup(name, members, photoFile) {
+  async function createGroup(name, members, photoFile, isPublic, description) {
     setBusy(true)
-    const { data: conversation, error } = await supabase.from('conversations').insert({ name: name.trim(), is_group: true, created_by: session.user.id }).select().single()
+    const { data: conversation, error } = await supabase.from('conversations').insert({
+      name: name.trim(),
+      description: description.trim(),
+      is_group: true,
+      is_public: isPublic,
+      created_by: session.user.id,
+    }).select().single()
     if (error) { notify(error.message); setBusy(false); return }
     const uniqueIds = [...new Set([session.user.id, ...members])]
     const { error: membersError } = await supabase.from('conversation_members').insert(uniqueIds.map((userId) => ({
@@ -1237,6 +1322,25 @@ function App() {
     setActiveId(conversation.id)
     if (photoFile) await uploadGroupAvatar(photoFile, conversation)
     else notify('Your group is ready.')
+  }
+
+  async function joinPublicGroup(conversation) {
+    setGroupMemberBusy(conversation.id)
+    try {
+      const { error } = await supabase.rpc('join_public_group', { group_id: conversation.id })
+      if (error) {
+        notify(error.message)
+        return
+      }
+      await loadWorkspace()
+      setTab('chats')
+      setActiveId(conversation.id)
+      notify(`Joined ${conversation.name}.`)
+    } catch (error) {
+      notify(`Could not join this group: ${error.message}`)
+    } finally {
+      setGroupMemberBusy(null)
+    }
   }
 
   async function blockUser(userId) {
@@ -1651,10 +1755,14 @@ function App() {
 
   const startTyping = () => typingChannel.current?.send({ type: 'broadcast', event: 'typing', payload: { userId: session.user.id, isTyping: true } })
   const unreadTotal = conversations.reduce((sum, conversation) => sum + conversation.unread, 0)
-  const appClass = `app-shell ${activeConversation ? 'conversation-open' : ''}`
+  const appClass = `app-shell ${activeConversation ? 'conversation-open' : ''} ${sidebarCollapsed ? 'sidebar-is-collapsed' : ''}`
   const pinnedConversations = filteredConversations.filter((conversation) => pinnedConversationIds.includes(conversation.id))
   const recentConversations = filteredConversations.filter((conversation) => !pinnedConversationIds.includes(conversation.id))
   const groupConversations = filteredConversations.filter((conversation) => conversation.is_group)
+  const joinedGroupIds = new Set(groupConversations.map((conversation) => conversation.id))
+  const visiblePublicGroups = publicGroups.filter((group) =>
+    !joinedGroupIds.has(group.id) && group.name.toLowerCase().includes(query.toLowerCase())
+  )
 
   function togglePinnedConversation(conversationId) {
     const nextPins = pinnedConversationIds.includes(conversationId)
@@ -1742,10 +1850,11 @@ function App() {
 
   return (
     <main className={appClass}>
-      <aside className={`sidebar ${showMobileMenu ? 'mobile-menu-open' : ''}`}>
+      <aside className={`sidebar ${showMobileMenu ? 'mobile-menu-open' : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
         <header className="sidebar-header">
-          <div className="brand"><span className="brand-mark"><MessageCircle size={21} /></span>Anveshan Chat</div>
+          <div className="brand"><span className="brand-mark"><MessageCircle size={21} /></span><span className="brand-label">Anveshan Chat</span></div>
           <div className="header-actions">
+            <button className="icon-button sidebar-collapsed-search" aria-label="Find teammates" title="Find teammates" onClick={() => { setTab('search'); setUserSearch('') }}><Search size={18} /></button>
             <button className="icon-button" aria-label="Notifications" onClick={() => setTab(tab === 'notifications' ? 'chats' : 'notifications')}><Bell size={18} />{notifications.some((item) => !item.read_at) && <i className="notification-dot" />}</button>
             <button className="icon-button" aria-label="Settings" onClick={openSettingsPage}><Settings size={18} /></button>
           </div>
@@ -1759,11 +1868,12 @@ function App() {
           {query && <button type="button" className="clear-search" onClick={() => setQuery('')}><X size={14} /></button>}
         </form>
         <nav className="main-nav" aria-label="Main navigation">
-          <button className={tab === 'groups' ? 'nav-item selected' : 'nav-item'} onClick={() => setTab('groups')}><Users size={18} />Groups</button>
-          <button className={tab === 'chats' ? 'nav-item selected' : 'nav-item'} onClick={() => setTab('chats')}><MessageCircle size={18} />Messages{unreadTotal > 0 && <span className="nav-badge">{unreadTotal}</span>}</button>
-          <button className={tab === 'contacts' ? 'nav-item selected' : 'nav-item'} onClick={() => setTab('contacts')}><UserRound size={18} />People<span className="nav-count">{friends.length}</span></button>
+          <button title="Groups" className={tab === 'groups' ? 'nav-item selected' : 'nav-item'} onClick={() => setTab('groups')}><Users size={18} /><span className="nav-label">Groups</span></button>
+          <button title="Messages" className={tab === 'chats' ? 'nav-item selected' : 'nav-item'} onClick={() => setTab('chats')}><MessageCircle size={18} /><span className="nav-label">Messages</span>{unreadTotal > 0 && <span className="nav-badge">{unreadTotal}</span>}</button>
+          <button title="People" className={tab === 'contacts' ? 'nav-item selected' : 'nav-item'} onClick={() => setTab('contacts')}><UserRound size={18} /><span className="nav-label">People</span><span className="nav-count">{friends.length}</span></button>
+          {isPlatformAdmin && <button title="Admin console" className={tab === 'admin' ? 'nav-item selected' : 'nav-item'} onClick={() => { setActiveId(null); setShowInfo(false); setTab('admin'); setShowMobileMenu(false) }}><ShieldCheck size={18} /><span className="nav-label">Admin</span></button>}
         </nav>
-        <div className="list-heading"><span>{tab === 'chats' ? 'CHATS' : tab === 'groups' ? 'GROUPS' : tab === 'contacts' ? 'PEOPLE' : tab === 'search' ? 'FIND TEAMMATES' : tab === 'notifications' ? 'RECENT ACTIVITY' : 'CHATS'}</span>{(tab === 'chats' || tab === 'groups') && <button className="icon-button small-icon" onClick={() => setShowGroup(true)} title="Create a group"><Plus size={17} /></button>}{tab === 'notifications' && notifications.length > 0 && <button className="icon-button small-icon notification-clear-button" onClick={clearNotifications} title="Delete all notifications" aria-label="Delete all notifications"><Trash2 size={15} /></button>}</div>
+        <div className="list-heading"><span>{tab === 'admin' ? 'ADMIN CONSOLE' : tab === 'chats' ? 'CHATS' : tab === 'groups' ? 'GROUPS' : tab === 'contacts' ? 'PEOPLE' : tab === 'search' ? 'FIND TEAMMATES' : tab === 'notifications' ? 'RECENT ACTIVITY' : 'CHATS'}</span>{(tab === 'chats' || tab === 'groups') && <button className="icon-button small-icon" onClick={() => setShowGroup(true)} title="Create a group"><Plus size={17} /></button>}{tab === 'notifications' && notifications.length > 0 && <button className="icon-button small-icon notification-clear-button" onClick={clearNotifications} title="Delete all notifications" aria-label="Delete all notifications"><Trash2 size={15} /></button>}<button className="icon-button small-icon sidebar-collapse-toggle" aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-pressed={sidebarCollapsed} onClick={toggleSidebar}><Menu size={17} /></button></div>
         <div className="sidebar-list" onTouchStart={handlePullTouchStart} onTouchMove={handlePullTouchMove} onTouchEnd={handlePullTouchEnd} onTouchCancel={cancelPullGesture}>
           {renderPullRefreshIndicator()}
           {tab === 'chats' && (filteredConversations.length ? <>
@@ -1778,9 +1888,21 @@ function App() {
                 : <div className="pinned-only-note">All conversations are pinned.</div>}
             </section>
           </> : <div className="empty-sidebar"><div className="empty-icon"><MessageCircle size={20} /></div><strong>{query ? 'No conversations found' : 'A quiet inbox'}</strong><span>{query ? 'Try another search.' : 'Find someone and start chatting.'}</span><button className="text-button" onClick={() => setTab('search')}>Find people <ArrowUpRight size={14} /></button></div>)}
-          {tab === 'groups' && (groupConversations.length
-            ? groupConversations.map(renderConversationRow)
-            : <div className="empty-sidebar"><div className="empty-icon"><Users size={20} /></div><strong>{query ? 'No groups found' : 'No groups yet'}</strong><span>{query ? 'Try another search.' : 'Create a group to bring your people together.'}</span><button className="text-button" onClick={() => setShowGroup(true)}>Create a group <Plus size={14} /></button></div>)}
+          {tab === 'groups' && <>
+            {groupConversations.length > 0 && <section className="chat-list-section">
+              <h3 className="chat-list-section-heading"><Users size={13} />Your groups</h3>
+              {groupConversations.map(renderConversationRow)}
+            </section>}
+            {visiblePublicGroups.length > 0 && <section className="public-groups-section">
+              <h3 className="people-section-heading">DISCOVER PUBLIC GROUPS</h3>
+              {visiblePublicGroups.map((group) => <div className="public-group-row" key={group.id}>
+                <GroupAvatar conversation={group} />
+                <span className="contact-copy"><strong>{group.name}</strong><small>{group.description || 'Open to everyone'} · Public</small></span>
+                <button className="primary-button" disabled={groupMemberBusy === group.id} onClick={() => joinPublicGroup(group)}>{groupMemberBusy === group.id ? '…' : 'Join'}</button>
+              </div>)}
+            </section>}
+            {!groupConversations.length && !visiblePublicGroups.length && <div className="empty-sidebar"><div className="empty-icon"><Users size={20} /></div><strong>{query ? 'No groups found' : 'No groups yet'}</strong><span>{query ? 'Try another search.' : 'Create a private group or discover public groups.'}</span><button className="text-button" onClick={() => setShowGroup(true)}>Create a group <Plus size={14} /></button></div>}
+          </>}
           {tab === 'contacts' && <>
             {friendRequests.some((request) => request.status === 'pending' && request.receiver_id === session.user.id) && <section className="people-request-section">
               <h3 className="people-section-heading">Friend requests</h3>
@@ -1843,12 +1965,13 @@ function App() {
       </aside>
 
       <section className={`chat-area ${activeConversation ? 'chat-area-active' : ''}`}>
-        {activeConversation ? <>
+        {tab === 'admin' && isPlatformAdmin ? <AdminDashboard notify={notify} />
+          : activeConversation ? <>
           <header className="chat-header">
             <button className="icon-button back-button" onClick={() => setActiveId(null)} aria-label="Back to conversations"><ArrowLeft size={19} /></button>
             {activeConversation.is_group ? <GroupAvatar conversation={activeConversation} size="head" /> : <Avatar profile={activeMember} online={activeMember?.is_online} />}
             <button className="chat-person" onClick={() => setShowInfo(!showInfo)}><strong>{activeTitle}</strong><small>{activeConversation.is_group ? `${activeConversation.members?.length || 0} members` : activeMember?.is_online ? 'Online now' : activeStatus?.last_seen_at ? `Last seen ${formatTime(activeStatus.last_seen_at)}` : 'Offline'}</small></button>
-            <div className="chat-header-actions"><button className="icon-button" title="Search all messages in this conversation" aria-label="Search messages" onClick={searchConversation}><Search size={18} /></button><button className="icon-button" onClick={() => setShowInfo(!showInfo)} title="Conversation details"><MoreHorizontal size={19} /></button></div>
+            <div className="chat-header-actions"><button className="icon-button" title="Shared images" aria-label="Open shared image gallery" onClick={openImageGallery}><Image size={18} /></button><button className="icon-button" title="Search all messages in this conversation" aria-label="Search messages" onClick={searchConversation}><Search size={18} /></button><button className="icon-button" onClick={() => setShowInfo(!showInfo)} title="Conversation details"><MoreHorizontal size={19} /></button></div>
           </header>
           <div className="chat-canvas" ref={chatCanvasRef} onTouchStart={handlePullTouchStart} onTouchMove={handlePullTouchMove} onTouchEnd={handlePullTouchEnd} onTouchCancel={cancelPullGesture}>
             {renderPullRefreshIndicator()}
@@ -1889,6 +2012,7 @@ function App() {
                     <button title="Copy message" aria-label="Copy message" onClick={() => copyMessage(message)} disabled={!message.content}><Copy size={14} /></button>
                     <button title={message.is_pinned ? 'Unpin message' : 'Pin message'} aria-label={message.is_pinned ? 'Unpin message' : 'Pin message'} onClick={() => toggleMessagePin(message)}><Pin size={14} /></button>
                     <button title="Forward" aria-label="Forward" onClick={() => forwardMessage(message)}><ArrowUpRight size={14} /></button>
+                    {!own && <button title="Report message" aria-label="Report message" onClick={() => reportMessage(message)}><Flag size={14} /></button>}
                     {own && <><button title="Edit" aria-label="Edit" onClick={() => editMessage(message)}><MoreHorizontal size={14} /></button><button title="Delete for everyone" aria-label="Delete for everyone" onClick={() => deleteMessage(message)}><X size={14} /></button></>}
                   </div>
                 </div>
@@ -1954,7 +2078,7 @@ function App() {
         <div className="info-person">
           {activeConversation.is_group ? <GroupAvatar conversation={activeConversation} size="xl" /> : <Avatar profile={activeMember} size="xl" online={activeMember?.is_online} />}
           <strong>{activeTitle}</strong>
-          <span>{activeConversation.is_group ? `Group · ${activeConversation.members?.length || 0} members` : `@${activeMember?.username}`}</span>
+          <span>{activeConversation.is_group ? `${activeConversation.is_public ? 'Public' : 'Private'} group · ${activeConversation.members?.length || 0} members` : `@${activeMember?.username}`}</span>
           {activeConversation.is_group && activeConversation.members.some((member) => member.id === session.user.id && member.role === 'admin') && <>
             <input ref={groupAvatarInputRef} hidden type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { chooseGroupAvatar(event.target.files?.[0]); event.target.value = '' }} />
             <button type="button" className="subtle-button group-photo-button" disabled={groupAvatarBusy} onClick={() => groupAvatarInputRef.current?.click()}><ImagePlus size={14} />{groupAvatarBusy ? 'Updating photo…' : activeConversation.avatar_url ? 'Change group photo' : 'Add group photo'}</button>
@@ -2017,6 +2141,7 @@ function App() {
         onClose={() => setProfilePreview(null)}
         onMessage={(person) => { setProfilePreview(null); openDirect(person) }}
       />}
+      {showGallery && <ImageGalleryModal images={galleryImages} onClose={() => setShowGallery(false)} />}
       {showGroup && <GroupModal friends={friends} onClose={() => setShowGroup(false)} onCreate={createGroup} busy={busy} />}
       {groupAvatarCropFile && <AvatarCropModal
         file={groupAvatarCropFile}
@@ -2025,10 +2150,11 @@ function App() {
         onCrop={(croppedFile) => { setGroupAvatarCropFile(null); void uploadGroupAvatar(croppedFile) }}
       />}
       {toast && <div className="toast"><span className="toast-check"><Check size={14} /></span>{toast}</div>}
-      <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
+      <nav className={`mobile-bottom-nav ${isPlatformAdmin ? 'mobile-bottom-nav-admin' : ''}`} aria-label="Mobile navigation">
         <button onClick={() => { setTab('chats'); setActiveId(null); setShowMobileMenu(false) }} className={tab === 'chats' ? 'mobile-nav-selected' : ''}><MessageCircle size={19} /><span>Chats</span>{unreadTotal > 0 && <i className="mobile-nav-badge">{unreadTotal}</i>}</button>
         <button onClick={() => { setTab('contacts'); setActiveId(null); setShowMobileMenu(false) }} className={tab === 'contacts' ? 'mobile-nav-selected' : ''}><Users size={19} /><span>People</span></button>
         <button onClick={() => { setTab('groups'); setActiveId(null); setShowMobileMenu(false) }} className={tab === 'groups' ? 'mobile-nav-selected' : ''}><Users size={19} /><span>Groups</span></button>
+        {isPlatformAdmin && <button onClick={() => { setTab('admin'); setActiveId(null); setShowMobileMenu(false) }} className={tab === 'admin' ? 'mobile-nav-selected' : ''}><ShieldCheck size={19} /><span>Admin</span></button>}
         <button onClick={openSettingsPage}><Settings size={19} /><span>Settings</span></button>
       </nav>
     </main>
@@ -2077,6 +2203,17 @@ function PublicProfileModal({ profile, isFriend, request, currentUserId, busy, o
       </section>
     </div>
   )
+}
+
+function ImageGalleryModal({ images, onClose }) {
+  return <div className="modal-backdrop image-gallery-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+    <section className="image-gallery-modal" role="dialog" aria-modal="true" aria-labelledby="image-gallery-title">
+      <header className="modal-header"><div><span className="eyebrow">SHARED IN THIS CONVERSATION</span><h2 id="image-gallery-title">Image gallery</h2></div><button className="icon-button" aria-label="Close image gallery" onClick={onClose}><X size={19} /></button></header>
+      {images.length
+        ? <div className="image-gallery-grid">{images.map((image) => <a key={image.id} href={image.attachment_url} target="_blank" rel="noreferrer" title={image.content}><img src={image.attachment_url} alt={image.content || 'Shared image'} loading="lazy" decoding="async" /><span>{formatTime(image.created_at)}</span></a>)}</div>
+        : <div className="image-gallery-empty"><Image size={25} /><strong>No shared images yet</strong><span>Images shared in this conversation will appear here.</span></div>}
+    </section>
+  </div>
 }
 
 function FriendshipActions({ person, isFriend, request, currentUserId, busy, onSend, onRespond, onUnfriend, className = '' }) {
@@ -2335,7 +2472,9 @@ function SettingsModal({ profile, email, blockedUsers, onUnblock, onDeleteAccoun
 
 function GroupModal({ friends, onClose, onCreate, busy }) {
   const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
   const [selected, setSelected] = useState([])
+  const [isPublic, setIsPublic] = useState(false)
   const [photoFile, setPhotoFile] = useState(null)
   const [photoCropFile, setPhotoCropFile] = useState(null)
   const [photoPreview, setPhotoPreview] = useState('')
@@ -2360,9 +2499,11 @@ function GroupModal({ friends, onClose, onCreate, busy }) {
   }
 
   return <>
-    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}><form className="group-modal" onSubmit={(event) => { event.preventDefault(); if (name.trim() && !photoCropFile && !photoError) onCreate(name, selected, photoFile) }}>
+    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}><form className="group-modal" onSubmit={(event) => { event.preventDefault(); if (name.trim() && !photoCropFile && !photoError) onCreate(name, selected, photoFile, isPublic, description) }}>
     <header className="modal-header"><div><span className="eyebrow">BRING YOUR PEOPLE TOGETHER</span><h2>Create a group</h2></div><button type="button" className="icon-button" onClick={onClose}><X size={19} /></button></header>
     <label>Group name<input required autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Weekend plans" maxLength="80" /></label>
+    <label>Group description<textarea rows="2" value={description} onChange={(event) => setDescription(event.target.value)} placeholder="What is this group for?" maxLength="300" /></label>
+    <label className="group-visibility"><span><strong>Group access</strong><small>Public groups can be discovered and joined by any signed-in user.</small></span><select value={isPublic ? 'public' : 'private'} onChange={(event) => setIsPublic(event.target.value === 'public')}><option value="private">Private · invite only</option><option value="public">Public · anyone can join</option></select></label>
     <div className="group-photo-picker">
       <span className="group-photo-preview">{photoPreview ? <img src={photoPreview} alt="" /> : <Users size={20} />}</span>
       <span><strong>Group photo</strong><small>{photoFile?.name || 'Optional · JPG, PNG, or WebP · up to 5 MB'}</small></span>
@@ -2372,7 +2513,7 @@ function GroupModal({ friends, onClose, onCreate, busy }) {
     </div>
     <div className="group-friends-title">ADD FRIENDS <span>{selected.length} selected</span></div>
     <div className="group-friends-list">{friends.length ? friends.map((friend) => <label className="group-friend" key={friend.id}><Avatar profile={friend} /><span><strong>{friend.full_name}</strong><small>@{friend.username}</small></span><input type="checkbox" checked={selected.includes(friend.id)} onChange={(event) => setSelected(event.target.checked ? [...selected, friend.id] : selected.filter((id) => id !== friend.id))} /></label>) : <div className="group-no-friends">Add some friends before creating a group.</div>}</div>
-    <div className="modal-actions"><button type="button" className="subtle-button" onClick={onClose}>Cancel</button><button className="primary-button" disabled={!name.trim() || !selected.length || busy || Boolean(photoError) || Boolean(photoCropFile)}>{busy ? 'Creating…' : 'Create group'}</button></div>
+    <div className="modal-actions"><button type="button" className="subtle-button" onClick={onClose}>Cancel</button><button className="primary-button" disabled={!name.trim() || (!selected.length && !isPublic) || busy || Boolean(photoError) || Boolean(photoCropFile)}>{busy ? 'Creating…' : 'Create group'}</button></div>
     </form></div>
     {photoCropFile && <AvatarCropModal
       file={photoCropFile}
@@ -2381,6 +2522,187 @@ function GroupModal({ friends, onClose, onCreate, busy }) {
       onCrop={(croppedFile) => { setPhotoCropFile(null); setPhotoFile(croppedFile); setPhotoError('') }}
     />}
   </>
+}
+
+function AdminDashboard({ notify }) {
+  const [section, setSection] = useState('overview')
+  const [users, setUsers] = useState([])
+  const [groups, setGroups] = useState([])
+  const [reports, setReports] = useState([])
+  const [stats, setStats] = useState(null)
+  const [query, setQuery] = useState('')
+  const [busyAction, setBusyAction] = useState('')
+  const [loading, setLoading] = useState(true)
+
+  async function loadDashboard(searchQuery = query) {
+    setLoading(true)
+    try {
+      const [statsResult, usersResult, groupsResult, reportsResult] = await Promise.all([
+        supabase.rpc('admin_get_stats'),
+        supabase.rpc('admin_get_users', { search_query: searchQuery.trim() || null, result_limit: 100 }),
+        supabase.rpc('admin_get_groups'),
+        supabase.from('message_reports')
+          .select('id,message_id,reporter_id,message_sender_id,message_content,reason,status,created_at')
+          .eq('status', 'open').order('created_at', { ascending: false }).limit(50),
+      ])
+      for (const result of [statsResult, usersResult, groupsResult, reportsResult]) {
+        if (result.error) notify(`Could not load admin data: ${result.error.message}`)
+      }
+      if (!statsResult.error) setStats(Array.isArray(statsResult.data) ? statsResult.data[0] || null : statsResult.data)
+      if (!usersResult.error) setUsers(usersResult.data || [])
+      if (!groupsResult.error) setGroups(groupsResult.data || [])
+      if (!reportsResult.error) setReports(reportsResult.data || [])
+    } catch (error) {
+      notify(`Could not load admin data: ${error.message}`)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => { void loadDashboard('') }, [])
+
+  async function setUserBlocked(user, blocked) {
+    const action = blocked ? 'Block' : 'Unblock'
+    if (!window.confirm(`${action} ${user.full_name || user.username}'s account?`)) return
+    const key = `user:${user.id}`
+    setBusyAction(key)
+    try {
+      const { error } = await supabase.functions.invoke('admin-manage-user', {
+        body: { userId: user.id, blocked },
+      })
+      if (error) notify(error.message)
+      else {
+        notify(`${user.full_name || user.username} was ${blocked ? 'blocked' : 'unblocked'}.`)
+        await loadDashboard(query)
+      }
+    } catch (error) {
+      notify(`Could not update account: ${error.message}`)
+    } finally {
+      setBusyAction('')
+    }
+  }
+
+  async function setGroupVisibility(group, isPublic) {
+    const key = `group:${group.conversation_id}`
+    setBusyAction(key)
+    try {
+      const { error } = await supabase.rpc('admin_set_group_visibility', {
+        group_id: group.conversation_id,
+        make_public: isPublic,
+      })
+      if (error) notify(error.message)
+      else {
+        notify(`${group.name} is now ${isPublic ? 'public' : 'private'}.`)
+        await loadDashboard(query)
+      }
+    } catch (error) {
+      notify(`Could not update group visibility: ${error.message}`)
+    } finally {
+      setBusyAction('')
+    }
+  }
+
+  async function deleteGroup(group) {
+    if (!window.confirm(`Permanently delete "${group.name}" and its messages for everyone?`)) return
+    const key = `group:${group.conversation_id}`
+    setBusyAction(key)
+    try {
+      const { error } = await supabase.rpc('admin_delete_group', { group_id: group.conversation_id })
+      if (error) notify(error.message)
+      else {
+        notify(`${group.name} was deleted.`)
+        await loadDashboard(query)
+      }
+    } catch (error) {
+      notify(`Could not delete group: ${error.message}`)
+    } finally {
+      setBusyAction('')
+    }
+  }
+
+  async function reviewReport(report, action) {
+    const description = action === 'remove' ? 'Remove this message for everyone?' : 'Dismiss this report?'
+    if (!window.confirm(description)) return
+    setBusyAction(`report:${report.id}`)
+    try {
+      const { error } = await supabase.rpc('admin_review_message_report', {
+        report_id: report.id,
+        action,
+      })
+      if (error) notify(error.message)
+      else {
+        notify(action === 'remove' ? 'Reported message removed.' : 'Report dismissed.')
+        await loadDashboard(query)
+      }
+    } catch (error) {
+      notify(`Could not review report: ${error.message}`)
+    } finally {
+      setBusyAction('')
+    }
+  }
+
+  const navigation = [
+    { id: 'overview', label: 'Overview' },
+    { id: 'users', label: `People (${users.length})` },
+    { id: 'groups', label: `Groups (${groups.length})` },
+    { id: 'reports', label: `Reports (${reports.length})` },
+  ]
+
+  return <main className="admin-dashboard">
+    <header className="admin-header">
+      <div><span className="admin-eyebrow"><ShieldCheck size={14} /> PLATFORM ADMINISTRATION</span><h1>Admin console</h1><p>Manage accounts, groups, and reported messages.</p></div>
+      <button className="subtle-button" onClick={() => loadDashboard(query)} disabled={loading}><RefreshCw size={15} />Refresh</button>
+    </header>
+    <nav className="admin-tabs" aria-label="Admin sections">
+      {navigation.map((item) => <button key={item.id} className={section === item.id ? 'admin-tab admin-tab-selected' : 'admin-tab'} onClick={() => setSection(item.id)}>{item.label}</button>)}
+    </nav>
+    {loading && <div className="admin-loading" role="status">Loading platform data…</div>}
+    {section === 'overview' && <section className="admin-stats-grid" aria-label="Platform statistics">
+      <article className="admin-stat-card"><span>Registered users</span><strong>{stats?.total_users ?? '—'}</strong><small>Supabase Auth accounts</small></article>
+      <article className="admin-stat-card"><span>Groups</span><strong>{stats?.total_groups ?? '—'}</strong><small>Private and public spaces</small></article>
+      <article className="admin-stat-card"><span>Messages</span><strong>{stats?.total_messages ?? '—'}</strong><small>Across all conversations</small></article>
+      <article className="admin-stat-card admin-stat-alert"><span>Open reports</span><strong>{stats?.open_reports ?? '—'}</strong><small>Awaiting moderator review</small></article>
+      <div className="admin-note"><ShieldCheck size={18} /><span><strong>Protected controls</strong><small>Admin access is verified by signed Supabase app metadata, database policies, and server-side account management.</small></span></div>
+    </section>}
+    {section === 'users' && <section className="admin-panel">
+      <header className="admin-panel-heading"><div><h2>People</h2><p>Review accounts and block or restore sign-in access.</p></div>
+        <form className="admin-search" onSubmit={(event) => { event.preventDefault(); void loadDashboard(query) }}><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name, username, or email" /><button className="subtle-button">Search</button></form>
+      </header>
+      <div className="admin-list">{users.map((user) => <article className="admin-user-row" key={user.id}>
+        <Avatar profile={user} size="small" />
+        <span><strong>{user.full_name || user.username}</strong><small>@{user.username} · {user.email}</small></span>
+        <span className={user.is_banned ? 'admin-status admin-status-blocked' : 'admin-status'}>{user.is_banned ? 'Blocked' : 'Active'}</span>
+        <button className={user.is_banned ? 'subtle-button' : 'subtle-button danger-action'} disabled={busyAction === `user:${user.id}`} onClick={() => setUserBlocked(user, !user.is_banned)}>{busyAction === `user:${user.id}` ? 'Saving…' : user.is_banned ? 'Unblock' : 'Block'}</button>
+      </article>)}
+        {!users.length && !loading && <p className="admin-empty">No accounts match this search.</p>}
+      </div>
+    </section>}
+    {section === 'groups' && <section className="admin-panel">
+      <header className="admin-panel-heading"><div><h2>Groups</h2><p>Manage group visibility or remove a group and its history.</p></div></header>
+      <div className="admin-list">{groups.map((group) => <article className="admin-group-row" key={group.conversation_id}>
+        <span className="admin-group-icon"><Users size={18} /></span>
+        <span><strong>{group.name}</strong><small>{group.member_count} members · {group.is_public ? 'Public' : 'Private'}</small></span>
+        <button className="subtle-button" disabled={busyAction === `group:${group.conversation_id}`} onClick={() => setGroupVisibility(group, !group.is_public)}>{group.is_public ? 'Make private' : 'Make public'}</button>
+        <button className="subtle-button danger-action" disabled={busyAction === `group:${group.conversation_id}`} onClick={() => deleteGroup(group)}>Delete</button>
+      </article>)}
+        {!groups.length && !loading && <p className="admin-empty">There are no groups to manage.</p>}
+      </div>
+    </section>}
+    {section === 'reports' && <section className="admin-panel">
+      <header className="admin-panel-heading"><div><h2>Reported messages</h2><p>Review the saved message snapshot and take an action.</p></div></header>
+      <div className="admin-list">{reports.map((report) => <article className="admin-report-card" key={report.id}>
+        <div className="admin-report-meta"><span>Reported by {report.reporter_id.slice(0, 8)} · Sender {report.message_sender_id?.slice(0, 8) || 'deleted user'}</span><time>{formatTime(report.created_at)}</time></div>
+        <blockquote>{report.message_content}</blockquote>
+        <p><strong>Reason:</strong> {report.reason}</p>
+        <div className="admin-report-actions">
+          <button className="subtle-button" disabled={busyAction === `report:${report.id}`} onClick={() => reviewReport(report, 'dismiss')}>Dismiss</button>
+          <button className="subtle-button danger-action" disabled={busyAction === `report:${report.id}`} onClick={() => reviewReport(report, 'remove')}>Remove message</button>
+        </div>
+      </article>)}
+        {!reports.length && !loading && <p className="admin-empty">No open reports. You’re all caught up.</p>}
+      </div>
+    </section>}
+  </main>
 }
 
 export default App
