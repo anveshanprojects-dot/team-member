@@ -1732,7 +1732,7 @@ function App() {
     enableNotificationSound,
   }
 
-  if (!supabase) return <div className="setup-screen"><div className="setup-card"><div className="brand"><span className="brand-mark"><MessageCircle size={23} /></span>Anveshan Chat</div><h1>Almost there.</h1><p>Add your Supabase project URL and anon key to a <code>.env</code> file to connect Anveshan Chat to its live backend.</p><pre>VITE_SUPABASE_URL=https://…supabase.co{'\n'}VITE_SUPABASE_ANON_KEY=…</pre><p>Then run <code>npm run dev</code>. See <a href="./README.md">README.md</a> for database setup.</p></div></div>
+  if (!supabase) return <div className="setup-screen"><div className="setup-card"><div className="brand"><span className="brand-mark"><MessageCircle size={23} /></span>Anveshan Chat</div><h1>Almost there.</h1><p>Set the Supabase project URL and anon key below. For local development, add them to <code>.env</code>; for Cloudflare Pages, add them as build environment variables in the Pages project settings.</p><pre>VITE_SUPABASE_URL=https://…supabase.co{'\n'}VITE_SUPABASE_ANON_KEY=…</pre><p>Vite embeds these values at build time, so rebuild or redeploy after changing them. See <a href="./README.md">README.md</a> for deployment and database setup.</p></div></div>
   if (initializing) return <div className="loading-screen"><span className="spinner spinner-large" /><span>Getting things ready…</span></div>
   if (passwordRecovery) return <PasswordRecoveryScreen onComplete={() => setPasswordRecovery(false)} />
   if (!session) return <AuthScreen onAuthenticated={setSession} />

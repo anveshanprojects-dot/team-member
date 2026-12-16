@@ -92,6 +92,12 @@ A responsive real-time messaging application built with React, Vite, Supabase Au
 
 Run `npm run build` to generate the static site in `dist/`. Deploy `dist/` to any static host (for example, Vercel, Netlify, or Cloudflare Pages), set the two `VITE_SUPABASE_*` environment variables in the host, deploy all three Edge Functions, and configure the Supabase Site URL and redirect allow list to your production domain. The host should serve `index.html` for the root route.
 
+### Cloudflare Pages
+
+Use the project root as the **Root directory**, `npm run build` as the **Build command**, and `dist` as the **Build output directory**. In the Pages project settings, add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as build environment variables for the Production environment (and Preview if needed). Vite embeds these values during the build, so trigger a new deployment whenever they change. Do not rely on the local `.env` file; it is excluded from deployment.
+
+The deployed branch must include `index.html`, `package.json`, `package-lock.json`, and the complete `src/` directory, including the case-sensitive paths `src/main.jsx`, `src/App.jsx`, and `src/styles.css`. If Cloudflare reports that `/src/main.jsx` cannot be resolved while the local build succeeds, check that the latest commit includes these files and that the Pages root directory points to this project root.
+
 ### GitHub Pages
 
 The included GitHub Actions workflow automatically builds and deploys the app when a commit is pushed to `main` or `master`—including commits made by uploading files through GitHub. Upload the project source (not `node_modules`, `.env`, or `dist`) and keep the frontend `package.json`, `package-lock.json`, and `index.html` together in the repository root or in one uploaded project folder. The workflow selects the app package by its `build` script and frontend files, and can move root-level `App.jsx`, `main.jsx`, and `styles.css` into `src/` when needed.
