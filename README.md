@@ -17,7 +17,10 @@ A responsive real-time messaging application built with React, Vite, Supabase Au
 - Voice messages can be recorded, previewed, discarded, and sent; recipients can play them in the conversation.
 - Password reset links let users securely set and confirm a new password.
 - A Groups navigation section lists group conversations; groups can be created with selected friends and an optional group photo. Group admins can update the photo and add existing friends from the group details panel.
+- Private groups are invite-only; public groups are discoverable by signed-in users and can be joined directly. Group admins can update group details and membership.
+- A protected platform admin console provides account blocking, group visibility/deletion controls, platform statistics, and report review after the admin migration is applied and an admin is assigned.
 - Private chat-file uploads and public profile photos, with size/type restrictions and Storage policies.
+- An in-chat gallery for up to 100 most recent shared images, with private signed downloads.
 - Realtime activity notifications update the activity list and badge without interrupting the chat; optional browser notifications are silent.
 - Optional short notification chime can be enabled or muted in Settings; notification IDs are deduplicated.
 - Chat history shows an unread divider and message loading skeletons; connection status reflects the Realtime channel state.
@@ -42,7 +45,7 @@ A responsive real-time messaging application built with React, Vite, Supabase Au
 
    If email/password login works but Anveshan Chat shows a database setup screen or a `PGRST205` error, the Auth service is connected but the app tables have not been installed. Run this SQL step against the same Supabase project configured in `.env`, then use **Retry database connection** in the app.
 
-   If the existing database is already installed, do not rerun the full schema. Apply [`supabase/migrations/20261119000000_chat_performance_and_message_pins.sql`](./supabase/migrations/20261119000000_chat_performance_and_message_pins.sql) and [`supabase/migrations/20261120000000_users_delete_own_notifications.sql`](./supabase/migrations/20261120000000_users_delete_own_notifications.sql) in SQL Editor before deploying this version. They add the membership-checked pin and conversation-summary RPCs, ensure message/reaction/receipt tables are in the Realtime publication, and allow authenticated users to delete only their own notifications, without replacing existing data.
+   Apply [`supabase/migrations/20261216000000_team_admin_and_public_groups.sql`](./supabase/migrations/20261216000000_team_admin_and_public_groups.sql) after the base schema for both fresh and existing projects. If the existing database is already installed, do not rerun the full schema; also apply [`supabase/migrations/20261119000000_chat_performance_and_message_pins.sql`](./supabase/migrations/20261119000000_chat_performance_and_message_pins.sql) and [`supabase/migrations/20261120000000_users_delete_own_notifications.sql`](./supabase/migrations/20261120000000_users_delete_own_notifications.sql) if they have not already been applied. The migrations are additive and preserve existing messages and groups.
 
 3. Install the Supabase CLI, authenticate, link your project, and deploy the Edge Functions:
 
@@ -51,9 +54,20 @@ A responsive real-time messaging application built with React, Vite, Supabase Au
    supabase link --project-ref your-project-ref
    supabase functions deploy username-login --no-verify-jwt
    supabase functions deploy delete-account
+   supabase functions deploy admin-manage-user
    ```
 
-   The functions use Supabase's `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` environment values. The service-role key stays server-side in the Edge Functions and must never be added to the frontend. The username-login function delegates password verification to Supabase Auth; the delete-account function requires the caller's authenticated JWT.
+   The functions use Supabase's `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` environment values. The service-role key stays server-side in the Edge Functions and must never be added to the frontend. The username-login function delegates password verification to Supabase Auth; the delete-account and admin-manage-user functions require the caller's authenticated JWT.
+
+   To enable the admin console, assign the `platform_role` in the user's trusted Supabase app metadata from SQL Editor, replacing the email with an existing account:
+
+   ```sql
+   update auth.users
+   set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) || '{"platform_role":"admin"}'::jsonb
+   where lower(email) = lower('admin@example.com');
+   ```
+
+   The query should update exactly one account. The user must sign out and back in to refresh the signed app-metadata claim. Never grant platform admin using editable user metadata or a frontend-only flag.
 
 4. In **Authentication → URL Configuration**, set the Site URL to your local or deployed application URL and add that URL to the redirect allow list. Configure an email provider and SMTP for production verification and password reset mail.
    To enable Google sign-in, enable the Google provider in **Authentication → Providers**, set its OAuth client credentials, and configure the Supabase callback URL with the Google OAuth client. The app uses the configured Supabase redirect flow and reports provider errors if Google sign-in is unavailable.
@@ -76,7 +90,7 @@ A responsive real-time messaging application built with React, Vite, Supabase Au
 
 ## Configuration and deployment
 
-Run `npm run build` to generate the static site in `dist/`. Deploy `dist/` to any static host (for example, Vercel, Netlify, or Cloudflare Pages), set the two `VITE_SUPABASE_*` environment variables in the host, deploy both Edge Functions, and configure the Supabase Site URL and redirect allow list to your production domain. The host should serve `index.html` for the root route.
+Run `npm run build` to generate the static site in `dist/`. Deploy `dist/` to any static host (for example, Vercel, Netlify, or Cloudflare Pages), set the two `VITE_SUPABASE_*` environment variables in the host, deploy all three Edge Functions, and configure the Supabase Site URL and redirect allow list to your production domain. The host should serve `index.html` for the root route.
 
 ### GitHub Pages
 
@@ -93,5 +107,6 @@ The project SQL installs the database tables, indexes, profile/signup triggers, 
 - Google sign-in requires the Google provider and OAuth redirect URLs to be configured in Supabase; it is not available until then.
 - Browser notifications work while the app is open and permission is granted; background Web Push notifications and a separate accept/decline flow for group invitations are not exposed in this initial UI.
 - Private attachment downloads use short-lived signed URLs and Storage RLS; chat files are not publicly readable.
-- A protected admin dashboard and conversation archiving are not implemented. The current schema has no trusted platform-admin identity or archive state; adding either safely requires a reviewed database migration and an authorized admin assignment, not a frontend-only role check.
+- Platform admin actions are available only after the additive admin migration, Edge Function deployment, and trusted app-metadata assignment above. Conversation archiving is not implemented.
+- This app has no audio/video calling or WebRTC. Existing voice messages and audio/video file attachments are messaging features and are retained.
 - Add rate limits and production email controls in Supabase Auth, configure backups, and validate deployment redirect URLs before launch.
