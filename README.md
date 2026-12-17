@@ -13,6 +13,7 @@ A responsive real-time messaging application built with React, Vite, Supabase Au
 - Direct messages can start with any discoverable user. Friend requests can be sent, accepted, and rejected from search results and person details; accepted requests create contacts for both users.
 - Friends can be unfriended from People, search results, and person details. Chats can be removed from your inbox without deleting the other participant’s history; leaving a group removes you from that group.
 - Pinned and recent conversation sections; pinned chats are saved per user in the current browser.
+- Per-user archived chats; archives are persisted in Supabase and remain private to the member who archived them.
 - Realtime text messages, typing indicators, replies, message editing/deletion, reactions, forwarding, pinning, copy, read receipts, and unread counters, with older history loaded in pages.
 - Voice messages can be recorded, previewed, discarded, and sent; recipients can play them in the conversation.
 - Password reset links let users securely set and confirm a new password.
@@ -45,7 +46,7 @@ A responsive real-time messaging application built with React, Vite, Supabase Au
 
    If email/password login works but Anveshan Chat shows a database setup screen or a `PGRST205` error, the Auth service is connected but the app tables have not been installed. Run this SQL step against the same Supabase project configured in `.env`, then use **Retry database connection** in the app.
 
-   Apply [`supabase/migrations/20261216000000_team_admin_and_public_groups.sql`](./supabase/migrations/20261216000000_team_admin_and_public_groups.sql) after the base schema for both fresh and existing projects. If the existing database is already installed, do not rerun the full schema; also apply [`supabase/migrations/20261119000000_chat_performance_and_message_pins.sql`](./supabase/migrations/20261119000000_chat_performance_and_message_pins.sql) and [`supabase/migrations/20261120000000_users_delete_own_notifications.sql`](./supabase/migrations/20261120000000_users_delete_own_notifications.sql) if they have not already been applied. The migrations are additive and preserve existing messages and groups.
+   Apply [`supabase/migrations/20261216000000_team_admin_and_public_groups.sql`](./supabase/migrations/20261216000000_team_admin_and_public_groups.sql) and [`supabase/migrations/20261217000000_per_user_archived_chats.sql`](./supabase/migrations/20261217000000_per_user_archived_chats.sql) after the base schema for both fresh and existing projects. If the existing database is already installed, do not rerun the full schema; also apply [`supabase/migrations/20261119000000_chat_performance_and_message_pins.sql`](./supabase/migrations/20261119000000_chat_performance_and_message_pins.sql) and [`supabase/migrations/20261120000000_users_delete_own_notifications.sql`](./supabase/migrations/20261120000000_users_delete_own_notifications.sql) if they have not already been applied. The migrations are additive and preserve existing messages and groups.
 
 3. Install the Supabase CLI, authenticate, link your project, and deploy the Edge Functions:
 
@@ -113,6 +114,6 @@ The project SQL installs the database tables, indexes, profile/signup triggers, 
 - Google sign-in requires the Google provider and OAuth redirect URLs to be configured in Supabase; it is not available until then.
 - Browser notifications work while the app is open and permission is granted; background Web Push notifications and a separate accept/decline flow for group invitations are not exposed in this initial UI.
 - Private attachment downloads use short-lived signed URLs and Storage RLS; chat files are not publicly readable.
-- Platform admin actions are available only after the additive admin migration, Edge Function deployment, and trusted app-metadata assignment above. Conversation archiving is not implemented.
+- Platform admin actions are available only after the additive admin migration, Edge Function deployment, and trusted app-metadata assignment above. Per-user archives require the archive migration listed in Setup.
 - This app has no audio/video calling or WebRTC. Existing voice messages and audio/video file attachments are messaging features and are retained.
 - Add rate limits and production email controls in Supabase Auth, configure backups, and validate deployment redirect URLs before launch.

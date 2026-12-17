@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowLeft, ArrowUpRight, Bell, Check, CheckCheck,
+  Archive, ArchiveRestore, ArrowLeft, ArrowUpRight, Bell, Check, CheckCheck,
   CircleHelp, Copy, File, FileText, Flag, Image, ImagePlus, Info, LogOut, Menu, MessageCircle, MoreHorizontal, Pin,
   Mic, Paperclip, Plus, RefreshCw, Search, Send, Settings, ShieldCheck, Smile, Square, Trash2, UserRound, Users, X,
 } from 'lucide-react'
@@ -424,6 +424,7 @@ function App() {
   const [blockedUsers, setBlockedUsers] = useState([])
   const [notifications, setNotifications] = useState([])
   const [tab, setTab] = useState('chats')
+  const [archiveBusyId, setArchiveBusyId] = useState(null)
   const [query, setQuery] = useState('')
   const [userSearch, setUserSearch] = useState('')
   const [searchResults, setSearchResults] = useState([])
@@ -672,7 +673,7 @@ function App() {
 
     const [{ data: memberRows, error: convError }, { data: summaryRows, error: summaryError }, { data: friendRows, error: friendError },
       { data: requestRows, error: requestError }, { data: notificationRows, error: notificationError },
-      { data: blockedRows, error: blockedError }] = await Promise.all([
+      { data: blockedRows, error: blockedError }, { data: archivedRows, error: archivedError }] = await Promise.all([
       supabase.from('conversation_members').select('conversation_id, conversations(id, name, description, avatar_url, is_group, is_public, created_by, updated_at, conversation_members(user_id, role, profiles(id, username, full_name, avatar_url, bio, show_online_status)))').eq('user_id', user.id),
       supabase.rpc('get_conversation_summaries'),
       supabase.from('friendships').select('user_id, friend_id, profiles!friendships_friend_id_fkey(id, username, full_name, avatar_url, bio, show_online_status)').eq('user_id', user.id),
@@ -681,12 +682,17 @@ function App() {
         .or(`sender_id.eq.${user.id},receiver_id.eq.${user.id}`).neq('status', 'accepted'),
       supabase.from('notifications').select('*').eq('user_id', user.id).order('created_at', { ascending: false }).limit(25),
       supabase.from('blocked_users').select('blocked_id').eq('blocker_id', user.id),
+      supabase.rpc('get_my_archived_conversations'),
     ])
     if ([convError, friendError, requestError, notificationError, blockedError].some((error) => error?.code === 'PGRST205')) {
       setDatabaseSetupRequired(true)
       return
     }
     for (const loadError of [convError, friendError, requestError, notificationError, blockedError]) if (loadError) notify(loadError.message)
+    if (archivedError) notify(archivedError.code === 'PGRST202'
+      ? 'Archived chats need the per-user archive database migration. Apply the migration and refresh the app.'
+      : archivedError.message)
+    const archivedById = new Map((archivedRows || []).map((row) => [row.conversation_id, row.archived_at]))
     let availableSummaries = summaryRows || []
     if (summaryError?.code === 'PGRST202') {
       const { data: legacyRows, error: legacyError } = await supabase.from('conversation_members')
@@ -729,7 +735,7 @@ function App() {
         created_at: summary.last_message_created_at,
         sender_id: summary.last_message_sender_id,
       } : null
-      return [{ ...conversation, members, last_message: lastMessage, unread: Number(summary?.unread_count || 0) }]
+      return [{ ...conversation, archived_at: archivedById.get(conversation.id) || null, members, last_message: lastMessage, unread: Number(summary?.unread_count || 0) }]
     }).sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at))
     setConversations(normalized)
     setFriends((friendRows || []).map((row) => row.profiles && ({
@@ -1756,10 +1762,12 @@ function App() {
   const startTyping = () => typingChannel.current?.send({ type: 'broadcast', event: 'typing', payload: { userId: session.user.id, isTyping: true } })
   const unreadTotal = conversations.reduce((sum, conversation) => sum + conversation.unread, 0)
   const appClass = `app-shell ${activeConversation ? 'conversation-open' : ''} ${sidebarCollapsed ? 'sidebar-is-collapsed' : ''}`
-  const pinnedConversations = filteredConversations.filter((conversation) => pinnedConversationIds.includes(conversation.id))
-  const recentConversations = filteredConversations.filter((conversation) => !pinnedConversationIds.includes(conversation.id))
-  const groupConversations = filteredConversations.filter((conversation) => conversation.is_group)
-  const joinedGroupIds = new Set(groupConversations.map((conversation) => conversation.id))
+  const inboxConversations = filteredConversations.filter((conversation) => !conversation.archived_at)
+  const archivedConversations = filteredConversations.filter((conversation) => Boolean(conversation.archived_at))
+  const pinnedConversations = inboxConversations.filter((conversation) => pinnedConversationIds.includes(conversation.id))
+  const recentConversations = inboxConversations.filter((conversation) => !pinnedConversationIds.includes(conversation.id))
+  const groupConversations = inboxConversations.filter((conversation) => conversation.is_group)
+  const joinedGroupIds = new Set(conversations.filter((conversation) => conversation.is_group).map((conversation) => conversation.id))
   const visiblePublicGroups = publicGroups.filter((group) =>
     !joinedGroupIds.has(group.id) && group.name.toLowerCase().includes(query.toLowerCase())
   )
@@ -1773,6 +1781,37 @@ function App() {
       setPinnedConversationIds(nextPins)
     } catch (error) {
       notify(`Could not save pinned chats: ${error.message}`)
+    }
+  }
+
+  async function toggleConversationArchive(conversation) {
+    if (archiveBusyId) return
+    const archivedAt = conversation.archived_at ? null : new Date().toISOString()
+    setArchiveBusyId(conversation.id)
+    try {
+      const { data, error } = await supabase.from('conversation_members')
+        .update({ archived_at: archivedAt })
+        .eq('conversation_id', conversation.id)
+        .eq('user_id', session.user.id)
+        .select('conversation_id')
+        .maybeSingle()
+      if (error) {
+        notify(`Could not ${archivedAt ? 'archive' : 'restore'} this chat: ${error.message}`)
+        return
+      }
+      if (!data) {
+        notify('This chat is no longer available in your inbox.')
+        return
+      }
+      setConversations((current) => current.map((item) =>
+        item.id === conversation.id ? { ...item, archived_at: archivedAt } : item
+      ))
+      notify(archivedAt ? 'Chat archived.' : 'Chat restored to your inbox.')
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      notify(`Could not ${archivedAt ? 'archive' : 'restore'} this chat: ${detail}`)
+    } finally {
+      setArchiveBusyId(null)
     }
   }
 
@@ -1790,6 +1829,9 @@ function App() {
           <span className="conversation-preview">{conversation.last_message?.sender_id === session.user.id ? 'You: ' : ''}{conversation.last_message?.content || (conversation.is_group ? 'Group conversation' : 'Say hello 👋')}</span>
         </span>
         <span className="conversation-meta"><time>{formatTime(conversation.last_message?.created_at || conversation.updated_at)}</time>{conversation.unread > 0 && <i className="unread-count">{conversation.unread}</i>}</span>
+      </button>
+      <button type="button" className="conversation-archive" aria-label={conversation.archived_at ? 'Restore chat' : 'Archive chat'} title={conversation.archived_at ? 'Restore chat' : 'Archive chat'} disabled={Boolean(archiveBusyId)} onClick={() => toggleConversationArchive(conversation)}>
+        {conversation.archived_at ? <ArchiveRestore size={15} /> : <Archive size={15} />}
       </button>
       <button type="button" className={`conversation-pin ${isPinned ? 'conversation-pin-active' : ''}`} aria-label={isPinned ? 'Unpin chat' : 'Pin chat'} aria-pressed={isPinned} title={isPinned ? 'Unpin chat' : 'Pin chat'} onClick={() => togglePinnedConversation(conversation.id)}>
         <Pin size={15} />
@@ -1868,15 +1910,16 @@ function App() {
           {query && <button type="button" className="clear-search" onClick={() => setQuery('')}><X size={14} /></button>}
         </form>
         <nav className="main-nav" aria-label="Main navigation">
-          <button title="Groups" className={tab === 'groups' ? 'nav-item selected' : 'nav-item'} onClick={() => setTab('groups')}><Users size={18} /><span className="nav-label">Groups</span></button>
           <button title="Messages" className={tab === 'chats' ? 'nav-item selected' : 'nav-item'} onClick={() => setTab('chats')}><MessageCircle size={18} /><span className="nav-label">Messages</span>{unreadTotal > 0 && <span className="nav-badge">{unreadTotal}</span>}</button>
           <button title="People" className={tab === 'contacts' ? 'nav-item selected' : 'nav-item'} onClick={() => setTab('contacts')}><UserRound size={18} /><span className="nav-label">People</span><span className="nav-count">{friends.length}</span></button>
+          <button title="Groups" className={tab === 'groups' ? 'nav-item selected' : 'nav-item'} onClick={() => setTab('groups')}><Users size={18} /><span className="nav-label">Groups</span></button>
+          <button title="Archived chats" className={tab === 'archived' ? 'nav-item selected' : 'nav-item'} onClick={() => setTab('archived')}><Archive size={18} /><span className="nav-label">Archived</span>{archivedConversations.length > 0 && <span className="nav-count">{archivedConversations.length}</span>}</button>
           {isPlatformAdmin && <button title="Admin console" className={tab === 'admin' ? 'nav-item selected' : 'nav-item'} onClick={() => { setActiveId(null); setShowInfo(false); setTab('admin'); setShowMobileMenu(false) }}><ShieldCheck size={18} /><span className="nav-label">Admin</span></button>}
         </nav>
-        <div className="list-heading"><span>{tab === 'admin' ? 'ADMIN CONSOLE' : tab === 'chats' ? 'CHATS' : tab === 'groups' ? 'GROUPS' : tab === 'contacts' ? 'PEOPLE' : tab === 'search' ? 'FIND TEAMMATES' : tab === 'notifications' ? 'RECENT ACTIVITY' : 'CHATS'}</span>{(tab === 'chats' || tab === 'groups') && <button className="icon-button small-icon" onClick={() => setShowGroup(true)} title="Create a group"><Plus size={17} /></button>}{tab === 'notifications' && notifications.length > 0 && <button className="icon-button small-icon notification-clear-button" onClick={clearNotifications} title="Delete all notifications" aria-label="Delete all notifications"><Trash2 size={15} /></button>}<button className="icon-button small-icon sidebar-collapse-toggle" aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-pressed={sidebarCollapsed} onClick={toggleSidebar}><Menu size={17} /></button></div>
+        <div className="list-heading"><span>{tab === 'admin' ? 'ADMIN CONSOLE' : tab === 'chats' ? 'CHATS' : tab === 'archived' ? 'ARCHIVED CHATS' : tab === 'groups' ? 'GROUPS' : tab === 'contacts' ? 'PEOPLE' : tab === 'search' ? 'FIND TEAMMATES' : tab === 'notifications' ? 'RECENT ACTIVITY' : 'CHATS'}</span>{(tab === 'chats' || tab === 'groups') && <button className="icon-button small-icon" onClick={() => setShowGroup(true)} title="Create a group"><Plus size={17} /></button>}{tab === 'notifications' && notifications.length > 0 && <button className="icon-button small-icon notification-clear-button" onClick={clearNotifications} title="Delete all notifications" aria-label="Delete all notifications"><Trash2 size={15} /></button>}<button className="icon-button small-icon sidebar-collapse-toggle" aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-pressed={sidebarCollapsed} onClick={toggleSidebar}><Menu size={17} /></button></div>
         <div className="sidebar-list" onTouchStart={handlePullTouchStart} onTouchMove={handlePullTouchMove} onTouchEnd={handlePullTouchEnd} onTouchCancel={cancelPullGesture}>
           {renderPullRefreshIndicator()}
-          {tab === 'chats' && (filteredConversations.length ? <>
+          {tab === 'chats' && (inboxConversations.length ? <>
             {pinnedConversations.length > 0 && <section className="chat-list-section">
               <h3 className="chat-list-section-heading"><Pin size={13} />Pinned</h3>
               {pinnedConversations.map(renderConversationRow)}
@@ -1888,6 +1931,9 @@ function App() {
                 : <div className="pinned-only-note">All conversations are pinned.</div>}
             </section>
           </> : <div className="empty-sidebar"><div className="empty-icon"><MessageCircle size={20} /></div><strong>{query ? 'No conversations found' : 'A quiet inbox'}</strong><span>{query ? 'Try another search.' : 'Find someone and start chatting.'}</span><button className="text-button" onClick={() => setTab('search')}>Find people <ArrowUpRight size={14} /></button></div>)}
+          {tab === 'archived' && (archivedConversations.length
+            ? <section className="chat-list-section">{archivedConversations.map(renderConversationRow)}</section>
+            : <div className="empty-sidebar"><div className="empty-icon"><Archive size={20} /></div><strong>{query ? 'No archived chats found' : 'No archived chats'}</strong><span>{query ? 'Try another search.' : 'Chats you archive will be kept here until you restore them.'}</span></div>)}
           {tab === 'groups' && <>
             {groupConversations.length > 0 && <section className="chat-list-section">
               <h3 className="chat-list-section-heading"><Users size={13} />Your groups</h3>
@@ -2154,6 +2200,7 @@ function App() {
         <button onClick={() => { setTab('chats'); setActiveId(null); setShowMobileMenu(false) }} className={tab === 'chats' ? 'mobile-nav-selected' : ''}><MessageCircle size={19} /><span>Chats</span>{unreadTotal > 0 && <i className="mobile-nav-badge">{unreadTotal}</i>}</button>
         <button onClick={() => { setTab('contacts'); setActiveId(null); setShowMobileMenu(false) }} className={tab === 'contacts' ? 'mobile-nav-selected' : ''}><Users size={19} /><span>People</span></button>
         <button onClick={() => { setTab('groups'); setActiveId(null); setShowMobileMenu(false) }} className={tab === 'groups' ? 'mobile-nav-selected' : ''}><Users size={19} /><span>Groups</span></button>
+        <button onClick={() => { setTab('archived'); setActiveId(null); setShowMobileMenu(false) }} className={tab === 'archived' ? 'mobile-nav-selected' : ''}><Archive size={19} /><span>Archive</span></button>
         {isPlatformAdmin && <button onClick={() => { setTab('admin'); setActiveId(null); setShowMobileMenu(false) }} className={tab === 'admin' ? 'mobile-nav-selected' : ''}><ShieldCheck size={19} /><span>Admin</span></button>}
         <button onClick={openSettingsPage}><Settings size={19} /><span>Settings</span></button>
       </nav>
