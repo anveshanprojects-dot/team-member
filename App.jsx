@@ -457,6 +457,7 @@ function App() {
   const bottomRef = useRef(null)
   const chatCanvasRef = useRef(null)
   const activeIdRef = useRef(activeId)
+  const tabRef = useRef(tab)
   const messagesRef = useRef(messages)
   const fileRef = useRef(null)
   const typingChannel = useRef(null)
@@ -487,6 +488,7 @@ function App() {
   useEffect(() => { setShowGallery(false) }, [activeId])
 
   activeIdRef.current = activeId
+  tabRef.current = tab
   messagesRef.current = messages
   useEffect(() => { notificationsEnabledRef.current = notificationsEnabled }, [notificationsEnabled])
   useEffect(() => { notificationSoundEnabledRef.current = notificationSoundEnabled }, [notificationSoundEnabled])
@@ -649,6 +651,30 @@ function App() {
     })
     return () => data.subscription.unsubscribe()
   }, [notify])
+
+  useEffect(() => {
+    if (!session?.user?.id || showSettings || !window.matchMedia('(max-width: 700px)').matches) return
+    const appUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`
+    const guardState = { chatterMobileBackGuard: true }
+    if (!window.history.state?.chatterMobileBackGuard) {
+      window.history.pushState(guardState, '', appUrl)
+    }
+
+    function handleMobileBack() {
+      if (!activeIdRef.current && tabRef.current === 'chats') return
+      setActiveId(null)
+      setTab('chats')
+      setShowMobileMenu(false)
+      setShowInfo(false)
+      setShowGallery(false)
+      setProfilePreview(null)
+      setShowGroup(false)
+      window.history.pushState(guardState, '', appUrl)
+    }
+
+    window.addEventListener('popstate', handleMobileBack)
+    return () => window.removeEventListener('popstate', handleMobileBack)
+  }, [session?.user?.id, showSettings])
 
   const loadWorkspace = useCallback(async () => {
     if (!session?.user) return
