@@ -690,7 +690,7 @@ function App() {
     }
     for (const loadError of [convError, friendError, requestError, notificationError, blockedError]) if (loadError) notify(loadError.message)
     if (archivedError) notify(archivedError.code === 'PGRST202'
-      ? 'Archived chats need the per-user archive database migration. Apply the migration and refresh the app.'
+      ? 'Archived chats need supabase/migrations/20261217000000_per_user_archived_chats.sql applied in Supabase. Refresh the app afterward.'
       : archivedError.message)
     const archivedById = new Map((archivedRows || []).map((row) => [row.conversation_id, row.archived_at]))
     let availableSummaries = summaryRows || []
