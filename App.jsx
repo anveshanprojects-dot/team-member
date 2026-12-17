@@ -2014,7 +2014,7 @@ function App() {
         {tab === 'admin' && isPlatformAdmin ? <AdminDashboard notify={notify} />
           : activeConversation ? <>
           <header className="chat-header">
-            <button className="icon-button back-button" onClick={() => setActiveId(null)} aria-label="Back to conversations"><ArrowLeft size={19} /></button>
+            <button className="icon-button back-button" onClick={() => { setTab('chats'); setActiveId(null); setShowMobileMenu(false) }} aria-label="Back to chats"><ArrowLeft size={19} /></button>
             {activeConversation.is_group ? <GroupAvatar conversation={activeConversation} size="head" /> : <Avatar profile={activeMember} online={activeMember?.is_online} />}
             <button className="chat-person" onClick={() => setShowInfo(!showInfo)}><strong>{activeTitle}</strong><small>{activeConversation.is_group ? `${activeConversation.members?.length || 0} members` : activeMember?.is_online ? 'Online now' : activeStatus?.last_seen_at ? `Last seen ${formatTime(activeStatus.last_seen_at)}` : 'Offline'}</small></button>
             <div className="chat-header-actions"><button className="icon-button" title="Shared images" aria-label="Open shared image gallery" onClick={openImageGallery}><Image size={18} /></button><button className="icon-button" title="Search all messages in this conversation" aria-label="Search messages" onClick={searchConversation}><Search size={18} /></button><button className="icon-button" onClick={() => setShowInfo(!showInfo)} title="Conversation details"><MoreHorizontal size={19} /></button></div>

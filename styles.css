@@ -894,8 +894,7 @@ html[data-theme=dark] .message-skeleton-own span { background: #174536; }
   .mobile-nav-badge { position: absolute; top: 2px; left: calc(50% + 5px); min-width: 16px; height: 16px; padding: 0 4px; color: white; border-radius: 10px; background: #d65e53; font-size: 9px; font-style: normal; line-height: 16px; }
   .chat-area { inset: 0 0 calc(68px + env(safe-area-inset-bottom)); }
   .app-shell:not(.conversation-open) .chat-area { inset: 0 0 calc(68px + env(safe-area-inset-bottom)); }
-  .conversation-open .chat-area, .app-shell.conversation-open .chat-area-active { inset: 0; }
-  .conversation-open .mobile-bottom-nav { display: none; }
+  .conversation-open .chat-area, .app-shell.conversation-open .chat-area-active { inset: 0 0 calc(68px + env(safe-area-inset-bottom)); }
   .chat-header { height: calc(64px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 10px 0; gap: 9px; }
   .chat-header .back-button { width: 42px; height: 42px; flex: 0 0 42px; }
   .chat-header > .avatar, .chat-header > .group-avatar { width: 42px; height: 42px; }
