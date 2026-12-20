@@ -93,6 +93,10 @@ A responsive real-time messaging application built with React, Vite, Supabase Au
 
 Run `npm run build` to generate the static site in `dist/`. Deploy `dist/` to any static host (for example, Vercel, Netlify, or Cloudflare Pages), set the two `VITE_SUPABASE_*` environment variables in the host, deploy all three Edge Functions, and configure the Supabase Site URL and redirect allow list to your production domain. The host should serve `index.html` for the root route.
 
+### Search indexing
+
+The site includes a canonical URL, descriptive page and social metadata, WebApplication structured data, `robots.txt`, and `sitemap.xml` for its public home page. After deployment, submit `https://shishirgtm.com.np/sitemap.xml` in Google Search Console and verify the domain there. Search ranking and timing are determined by search engines and cannot be guaranteed.
+
 ### Cloudflare Pages
 
 Use the project root as the **Root directory**, `npm run build` as the **Build command**, and `dist` as the **Build output directory**. In the Pages project settings, add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as build environment variables for the Production environment (and Preview if needed). Vite embeds these values during the build, so trigger a new deployment whenever they change. Do not rely on the local `.env` file; it is excluded from deployment.
@@ -105,7 +109,7 @@ The included GitHub Actions workflow automatically builds and deploys the app wh
 
 Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as repository Actions secrets under **Settings → Secrets and variables → Actions**. Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. The build uses the correct asset path for a project page (for example, `owner.github.io/repository/`) or a user/organization page (`owner.github.io/`).
 
-For a custom domain serving a project page from its root, add the domain in **Settings → Pages** and create the repository Actions variable `PAGES_CUSTOM_DOMAIN` with the value `true` under **Settings → Secrets and variables → Actions → Variables**. This makes the build use `/` for assets instead of `/<repository>/`. Leave the variable unset when using only the standard project-page URL. Add the deployed URL to the Supabase Auth site's URL and redirect allow list.
+For this deployment, the custom domain serves the app from its root. The workflow sets `PAGES_CUSTOM_DOMAIN` to `true`, so Vite emits `/assets/...` URLs. Configure the custom domain in **Settings → Pages** and point Cloudflare DNS to GitHub Pages. Use the domain root URL; `/team-member/` is not an app route. To deploy only at the standard project-page URL instead, set `PAGES_CUSTOM_DOMAIN` to `false` in the workflow so Vite uses `/<repository>/`. Add the production domain to the Supabase Auth site's URL and redirect allow list.
 
 The project SQL installs the database tables, indexes, profile/signup triggers, private username lookup table for the Edge Function, RPCs, notifications, storage buckets, realtime publication entries, and row-level security policies. Review and test schema changes in a non-production Supabase project before deploying them to production.
 
