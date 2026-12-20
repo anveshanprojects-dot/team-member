@@ -26,15 +26,32 @@ jobs:
       - name: Find app folder
         id: app
         run: |
-          if [ -f package.json ]; then
+          is_app_dir() {
+            local directory="$1"
+            [ -f "$directory/index.html" ] || return 1
+            [ -f "$directory/src/main.jsx" ] || [ -f "$directory/main.jsx" ] || return 1
+            (
+              cd "$directory"
+              node -e "const p=require('./package.json'); process.exit(p.scripts && typeof p.scripts.build === 'string' ? 0 : 1)"
+            )
+          }
+
+          app_dir=""
+          if is_app_dir "."; then
             app_dir=.
           else
-            package_json="$(find . -mindepth 2 -maxdepth 4 -type f -name package.json -not -path '*/node_modules/*' -print -quit)"
-            if [ -z "$package_json" ]; then
-              echo "Could not find package.json at the repository root or in an uploaded project folder."
-              exit 1
-            fi
-            app_dir="$(dirname "$package_json")"
+            while IFS= read -r -d '' package_json; do
+              candidate_dir="${package_json%/package.json}"
+              if is_app_dir "$candidate_dir"; then
+                app_dir="$candidate_dir"
+                break
+              fi
+            done < <(find . -mindepth 2 -maxdepth 5 -type f -name package.json -not -path '*/node_modules/*' -print0)
+          fi
+
+          if [ -z "$app_dir" ]; then
+            echo "Could not find the frontend app. Expected package.json with a build script, index.html, and main.jsx in the root or src folder."
+            exit 1
           fi
           echo "directory=$app_dir" >> "$GITHUB_OUTPUT"
           echo "lockfile=$app_dir/package-lock.json" >> "$GITHUB_OUTPUT"
@@ -76,9 +93,22 @@ jobs:
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          PAGES_CUSTOM_DOMAIN: 'true'
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
+
+      - name: Verify built assets
+        working-directory: ${{ steps.app.outputs.directory }}
+        run: |
+          test -s dist/index.html
+          references="$(grep -Eo '(src|href)="/assets/[^"]+"' dist/index.html | cut -d '"' -f 2)"
+          test -n "$references" || (echo "No root-based assets found in dist/index.html" && exit 1)
+          printf '%s\n' "$references" | grep -q '\.js$' || (echo "No JavaScript bundle referenced by dist/index.html" && exit 1)
+          printf '%s\n' "$references" | grep -q '\.css$' || (echo "No stylesheet referenced by dist/index.html" && exit 1)
+          while IFS= read -r asset; do
+            test -s "dist${asset}" || (echo "Missing referenced asset: dist${asset}" && exit 1)
+          done <<< "$references"
 
       - name: Upload site artifact
         uses: actions/upload-pages-artifact@v3
