@@ -22,8 +22,9 @@ A responsive real-time messaging application built with React, Vite, Supabase Au
 - A protected platform admin console provides account blocking, group visibility/deletion controls, platform statistics, and report review after the admin migration is applied and an admin is assigned.
 - Private chat-file uploads and public profile photos, with size/type restrictions and Storage policies.
 - An in-chat gallery for up to 100 most recent shared images, with private signed downloads.
-- Realtime activity notifications update the activity list and badge without interrupting the chat; optional browser notifications are silent.
-- Optional short notification chime can be enabled or muted in Settings; notification IDs are deduplicated.
+- Realtime in-app notifications include unread counts, history, read/delete actions, timestamps, and conversation navigation.
+- Browser push notifications use Firebase Cloud Messaging and a service worker, with per-account device tokens and invalid-token cleanup.
+- Notification preferences cover in-app alerts, browser push, message sounds, group activity, message previews, muted conversations, and Do Not Disturb.
 - Chat history shows an unread divider and message loading skeletons; connection status reflects the Realtime channel state.
 - Messages appear optimistically while sending. Realtime refreshes only changed messages, with a five-second active-chat sync as a fallback if a Realtime event is missed.
 - Responsive desktop and mobile layouts.
@@ -46,7 +47,7 @@ A responsive real-time messaging application built with React, Vite, Supabase Au
 
    If email/password login works but Anveshan Chat shows a database setup screen or a `PGRST205` error, the Auth service is connected but the app tables have not been installed. Run this SQL step against the same Supabase project configured in `.env`, then use **Retry database connection** in the app.
 
-   Apply [`supabase/migrations/20261216000000_team_admin_and_public_groups.sql`](./supabase/migrations/20261216000000_team_admin_and_public_groups.sql) and [`supabase/migrations/20261217000000_per_user_archived_chats.sql`](./supabase/migrations/20261217000000_per_user_archived_chats.sql) after the base schema for both fresh and existing projects. If the existing database is already installed, do not rerun the full schema; also apply [`supabase/migrations/20261119000000_chat_performance_and_message_pins.sql`](./supabase/migrations/20261119000000_chat_performance_and_message_pins.sql) and [`supabase/migrations/20261120000000_users_delete_own_notifications.sql`](./supabase/migrations/20261120000000_users_delete_own_notifications.sql) if they have not already been applied. The migrations are additive and preserve existing messages and groups.
+   Apply [`supabase/migrations/20261216000000_team_admin_and_public_groups.sql`](./supabase/migrations/20261216000000_team_admin_and_public_groups.sql), [`supabase/migrations/20261217000000_per_user_archived_chats.sql`](./supabase/migrations/20261217000000_per_user_archived_chats.sql), and [`supabase/migrations/20261221000000_notification_preferences_and_web_push.sql`](./supabase/migrations/20261221000000_notification_preferences_and_web_push.sql) after the base schema for both fresh and existing projects. If the existing database is already installed, do not rerun the full schema; also apply [`supabase/migrations/20261119000000_chat_performance_and_message_pins.sql`](./supabase/migrations/20261119000000_chat_performance_and_message_pins.sql) and [`supabase/migrations/20261120000000_users_delete_own_notifications.sql`](./supabase/migrations/20261120000000_users_delete_own_notifications.sql) if they have not already been applied. The migrations are additive and preserve existing messages, groups, and notification history.
 
 3. Install the Supabase CLI, authenticate, link your project, and deploy the Edge Functions:
 
@@ -56,9 +57,12 @@ A responsive real-time messaging application built with React, Vite, Supabase Au
    supabase functions deploy username-login --no-verify-jwt
    supabase functions deploy delete-account
    supabase functions deploy admin-manage-user
+   supabase functions deploy manage-push-subscription
+   supabase functions deploy notification-push --no-verify-jwt
+   supabase functions deploy publish-notification
    ```
 
-   The functions use Supabase's `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` environment values. The service-role key stays server-side in the Edge Functions and must never be added to the frontend. The username-login function delegates password verification to Supabase Auth; the delete-account and admin-manage-user functions require the caller's authenticated JWT.
+   The functions use Supabase's `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` environment values. The service-role key stays server-side in the Edge Functions and must never be added to the frontend. The username-login function delegates password verification to Supabase Auth; the delete-account, admin-manage-user, manage-push-subscription, and publish-notification functions require the caller's authenticated JWT. `notification-push` accepts only signed database-webhook requests and must be configured with a private webhook secret.
 
    To enable the admin console, assign the `platform_role` in the user's trusted Supabase app metadata from SQL Editor, replacing the email with an existing account:
 
@@ -77,9 +81,14 @@ A responsive real-time messaging application built with React, Vite, Supabase Au
    ```env
    VITE_SUPABASE_URL=https://your-project.supabase.co
    VITE_SUPABASE_ANON_KEY=your-supabase-anon-key
+   VITE_FIREBASE_API_KEY=your-firebase-web-api-key
+   VITE_FIREBASE_PROJECT_ID=your-firebase-project-id
+   VITE_FIREBASE_MESSAGING_SENDER_ID=your-firebase-sender-id
+   VITE_FIREBASE_APP_ID=your-firebase-web-app-id
+   VITE_FIREBASE_VAPID_KEY=your-web-push-vapid-public-key
    ```
 
-   Never use a Supabase `service_role` key in this frontend.
+   The Firebase web configuration and VAPID public key are intended for the frontend. Never add a Firebase service-account private key, Supabase `service_role` key, or webhook secret to these `VITE_` variables or any frontend file.
 
 6. Start the development server:
 
@@ -91,7 +100,19 @@ A responsive real-time messaging application built with React, Vite, Supabase Au
 
 ## Configuration and deployment
 
-Run `npm run build` to generate the static site in `dist/`. Deploy `dist/` to any static host (for example, Vercel, Netlify, or Cloudflare Pages), set the two `VITE_SUPABASE_*` environment variables in the host, deploy all three Edge Functions, and configure the Supabase Site URL and redirect allow list to your production domain. The host should serve `index.html` for the root route.
+Run `npm run build` to generate the static site in `dist/`. Deploy `dist/` to any static host (for example, Vercel, Netlify, or Cloudflare Pages), set the `VITE_SUPABASE_*` and `VITE_FIREBASE_*` environment variables in the host, deploy the Edge Functions, and configure the Supabase Site URL and redirect allow list to your production domain. The host should serve `index.html` for the root route.
+
+### Firebase browser push notifications
+
+1. In Firebase Console, create or select the project, add a Web app, and enable Firebase Cloud Messaging. In **Cloud Messaging → Web configuration**, create a Web Push key pair (VAPID key). Add the Firebase web app's API key, project ID, messaging sender ID, app ID, and VAPID public key as the five `VITE_FIREBASE_*` build variables above. These values are public web-app configuration; do not put a service-account key in Vite variables.
+2. Create a Firebase service account with permission to send Firebase Cloud Messaging messages. In Supabase Edge Function secrets, set `FCM_SERVICE_ACCOUNT_JSON` to the complete service-account JSON, `APP_SITE_URL=https://shishirgtm.com.np`, and `NOTIFICATION_WEBHOOK_SECRET` to a long random secret. Use the Supabase Dashboard's Edge Function secrets page or supply the complete one-line JSON securely with `supabase secrets set`; do not commit the service-account JSON or webhook secret.
+3. In Supabase **Database → Webhooks**, create an `INSERT` webhook for `public.notifications` targeting `https://<project-ref>.supabase.co/functions/v1/notification-push`. Send the database webhook's standard record payload and add the request header `x-notification-webhook-secret` with the same secret value as `NOTIFICATION_WEBHOOK_SECRET`. This server-to-server webhook is what sends messages while a browser is closed; the endpoint does not accept unauthenticated browser requests.
+4. Deploy the site over HTTPS. On a signed-in device, open **Settings → Notifications → Enable notifications** and accept the browser prompt. Permission is requested only after this explicit action; if previously denied, change the browser's site permission first. A separate `push_subscriptions` record is maintained for each device. Signing out unregisters that device, and FCM `UNREGISTERED` responses remove expired tokens.
+5. Test with two accounts/devices: enable push on multiple devices, send private and group messages while the recipient is backgrounded, and verify in-app updates, unread count, read/delete actions, navigation, group mute, Do Not Disturb, and preview privacy. Also test a denied browser permission (it should not reprompt), sign-out/sign-in token cleanup, and an expired token in a non-production Firebase project. Confirm the webhook is active and inspect Edge Function logs if delivery fails. The service worker is [`public/firebase-messaging-sw.js`](./public/firebase-messaging-sw.js).
+
+The database continues to generate notifications from the existing server-side message, friend-request, and group-membership triggers. Friend-request acceptance now also creates an activity notification. Notification rows cannot be inserted by ordinary authenticated clients; additional account or system announcements must be created by trusted server-side code, after validating the event and recipient. Notification preferences and token rows use RLS; FCM credentials and token registration are handled by Edge Functions.
+
+The authenticated `publish-notification` Edge Function provides those additional event producers: a conversation admin can publish a `group_announcement` to that group's members, and a trusted platform admin can publish an `account` or `system` notification to one account. Supply a client-generated UUID `event_id` for retry-safe duplicate prevention. For example, call it with `{ event_id, type: 'group_announcement', conversation_id, title, body }`; admin-only events additionally require `user_id`. The function checks caller permissions and each recipient's group, mute, and Do Not Disturb preferences before inserting rows.
 
 ### Search indexing
 
@@ -99,7 +120,7 @@ The site includes a canonical URL, descriptive page and social metadata, WebAppl
 
 ### Cloudflare Pages
 
-Use the project root as the **Root directory**, `npm run build` as the **Build command**, and `dist` as the **Build output directory**. In the Pages project settings, add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as build environment variables for the Production environment (and Preview if needed). Vite embeds these values during the build, so trigger a new deployment whenever they change. Do not rely on the local `.env` file; it is excluded from deployment.
+Use the project root as the **Root directory**, `npm run build` as the **Build command**, and `dist` as the **Build output directory**. In the Pages project settings, add `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and all five `VITE_FIREBASE_*` web configuration variables as build environment variables for Production (and Preview if needed). Vite embeds these values during the build, so trigger a new deployment whenever they change. Do not rely on the local `.env` file; it is excluded from deployment.
 
 The deployed branch must include `index.html`, `package.json`, `package-lock.json`, and the complete `src/` directory, including the case-sensitive paths `src/main.jsx`, `src/App.jsx`, and `src/styles.css`. If Cloudflare reports that `/src/main.jsx` cannot be resolved while the local build succeeds, check that the latest commit includes these files and that the Pages root directory points to this project root.
 
@@ -107,7 +128,7 @@ The deployed branch must include `index.html`, `package.json`, `package-lock.jso
 
 The included GitHub Actions workflow automatically builds and deploys the app when a commit is pushed to `main` or `master`—including commits made by uploading files through GitHub. Upload the project source (not `node_modules`, `.env`, or `dist`) and keep the frontend `package.json`, `package-lock.json`, and `index.html` together in the repository root or in one uploaded project folder. The workflow selects the app package by its `build` script and frontend files, and can move root-level `App.jsx`, `main.jsx`, and `styles.css` into `src/` when needed.
 
-Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as repository Actions secrets under **Settings → Secrets and variables → Actions**. Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. The build uses the correct asset path for a project page (for example, `owner.github.io/repository/`) or a user/organization page (`owner.github.io/`).
+Add `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and the five `VITE_FIREBASE_*` values as repository Actions secrets under **Settings → Secrets and variables → Actions**. Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. The build uses the correct asset path for a project page (for example, `owner.github.io/repository/`) or a user/organization page (`owner.github.io/`).
 
 For this deployment, the custom domain serves the app from its root. The workflow sets `PAGES_CUSTOM_DOMAIN` to `true`, so Vite emits `/assets/...` URLs. Configure the custom domain in **Settings → Pages** and point Cloudflare DNS to GitHub Pages. Use the domain root URL; `/team-member/` is not an app route. To deploy only at the standard project-page URL instead, set `PAGES_CUSTOM_DOMAIN` to `false` in the workflow so Vite uses `/<repository>/`. Add the production domain to the Supabase Auth site's URL and redirect allow list.
 
@@ -118,7 +139,7 @@ The project SQL installs the database tables, indexes, profile/signup triggers, 
 - Supabase must be configured before the app can authenticate or access data. The source does not include credentials or a hosted backend.
 - Email verification and reset delivery depend on the Supabase Auth provider and SMTP configuration.
 - Google sign-in requires the Google provider and OAuth redirect URLs to be configured in Supabase; it is not available until then.
-- Browser notifications work while the app is open and permission is granted; background Web Push notifications and a separate accept/decline flow for group invitations are not exposed in this initial UI.
+- Group invitations are reported as notifications; accepting or declining invitations remains part of the existing group membership workflow.
 - Private attachment downloads use short-lived signed URLs and Storage RLS; chat files are not publicly readable.
 - Platform admin actions are available only after the additive admin migration, Edge Function deployment, and trusted app-metadata assignment above. Per-user archives require the archive migration listed in Setup.
 - This app has no audio/video calling or WebRTC. Existing voice messages and audio/video file attachments are messaging features and are retained.

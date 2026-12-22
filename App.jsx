@@ -5,13 +5,34 @@ import {
   Mic, Paperclip, Plus, RefreshCw, Search, Send, Settings, ShieldCheck, Smile, Square, Trash2, UserRound, Users, X,
 } from 'lucide-react'
 import { createClient } from '@supabase/supabase-js'
+import { getApp, getApps, initializeApp } from 'firebase/app'
+import { deleteToken, getMessaging, getToken, isSupported } from 'firebase/messaging'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
 const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null
+const firebaseConfig = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID,
+}
+const firebaseVapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY
+const firebaseConfigured = Object.values(firebaseConfig).every(Boolean) && Boolean(firebaseVapidKey)
+const DEFAULT_NOTIFICATION_PREFERENCES = {
+  in_app_enabled: true,
+  browser_push_enabled: false,
+  sound_enabled: false,
+  group_notifications_enabled: true,
+  show_preview: true,
+  dnd_enabled: false,
+  dnd_until: null,
+  muted_conversation_ids: [],
+}
 const EMOJIS = ['😀', '😂', '🥰', '😍', '😊', '😎', '🥳', '😭', '👍', '❤️', '🔥', '🎉', '🙏', '✨', '👋', '🤔']
 const GROUP_IMAGE_EXTENSIONS = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }
 const MESSAGE_PAGE_SIZE = 50
+const NOTIFICATION_PAGE_SIZE = 25
 const AVATAR_MIN_SIZE = 640
 const AVATAR_MAX_SIZE = 1080
 const CROP_VIEW_SIZE = 280
@@ -78,6 +99,28 @@ function initials(name = '?') {
 function formatTime(value) {
   if (!value) return ''
   return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(value))
+}
+
+function formatNotificationTime(value) {
+  if (!value) return ''
+  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
+}
+
+function getNotificationTargetUrl(notification) {
+  const url = new URL(import.meta.env.BASE_URL, window.location.origin)
+  const conversationId = notification.data?.conversation_id
+  if (typeof conversationId === 'string') url.searchParams.set('conversation', conversationId)
+  else if (notification.type === 'friend_request' || notification.type === 'friend_acceptance') {
+    url.searchParams.set('activity', 'people')
+  }
+  return url.toString()
+}
+
+function getNotificationBody(notification, showPreview) {
+  if (!showPreview && ['message', 'group_message'].includes(notification.type)) {
+    return notification.data?.group ? 'Open Anveshan Chat to read your message.' : 'You have a new message.'
+  }
+  return notification.body || notification.type
 }
 
 function formatDuration(seconds) {
@@ -304,14 +347,18 @@ function AuthScreen({ onAuthenticated }) {
       setBusy(false)
     }
   }
-
   async function signInWithGoogle() {
     setBusy(true)
     setError('')
     try {
+      const isMobileApp = Boolean(window.Capacitor?.isNativePlatform?.())
+      const redirectTo = isMobileApp
+        ? 'anveshan://auth/callback'
+        : new URL(import.meta.env.BASE_URL, window.location.origin).toString()
+
       const { error: oauthError } = await supabase.auth.signInWithOAuth({
         provider: 'google',
-        options: { redirectTo: new URL(import.meta.env.BASE_URL, window.location.origin).toString() },
+        options: { redirectTo },
       })
       if (oauthError) throw oauthError
     } catch (oauthError) {
@@ -423,6 +470,9 @@ function App() {
   const [groupAvatarCropFile, setGroupAvatarCropFile] = useState(null)
   const [blockedUsers, setBlockedUsers] = useState([])
   const [notifications, setNotifications] = useState([])
+  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0)
+  const [hasOlderNotifications, setHasOlderNotifications] = useState(false)
+  const [loadingOlderNotifications, setLoadingOlderNotifications] = useState(false)
   const [tab, setTab] = useState('chats')
   const [archiveBusyId, setArchiveBusyId] = useState(null)
   const [query, setQuery] = useState('')
@@ -433,6 +483,7 @@ function App() {
   const [draft, setDraft] = useState('')
   const [replyTo, setReplyTo] = useState(null)
   const [showInfo, setShowInfo] = useState(false)
+  const [showNotificationPanel, setShowNotificationPanel] = useState(false)
   const [showGallery, setShowGallery] = useState(false)
   const [galleryImages, setGalleryImages] = useState([])
   const [showEmoji, setShowEmoji] = useState(false)
@@ -449,8 +500,8 @@ function App() {
   const [pullRefreshProgress, setPullRefreshProgress] = useState(0)
   const [toast, setToast] = useState('')
   const [busy, setBusy] = useState(false)
-  const [notificationsEnabled, setNotificationsEnabled] = useState(localStorage.getItem('chatter-notifications') === 'true')
-  const [notificationSoundEnabled, setNotificationSoundEnabled] = useState(localStorage.getItem('chatter-notification-sound') === 'true')
+  const [notificationPreferences, setNotificationPreferences] = useState(DEFAULT_NOTIFICATION_PREFERENCES)
+  const [notificationPreferencesAvailable, setNotificationPreferencesAvailable] = useState(false)
   const [connectionStatus, setConnectionStatus] = useState('connecting')
   const [theme, setTheme] = useState(localStorage.getItem('chatter-theme') || 'light')
   const [typingUsers, setTypingUsers] = useState({})
@@ -467,11 +518,13 @@ function App() {
   const recordingStartedAtRef = useRef(0)
   const discardVoiceRecordingRef = useRef(false)
   const onlineUserIds = useRef(new Set())
-  const notificationsEnabledRef = useRef(notificationsEnabled)
-  const notificationSoundEnabledRef = useRef(notificationSoundEnabled)
+  const notificationPreferencesRef = useRef(notificationPreferences)
   const notificationIdsRef = useRef(new Set())
+  const notificationReadStateRef = useRef(new Map())
   const audioContextRef = useRef(null)
+  const pushTokenRef = useRef('')
   const groupAvatarInputRef = useRef(null)
+  const notificationPanelRef = useRef(null)
   const pullGestureRef = useRef(null)
 
   useEffect(() => {
@@ -490,8 +543,22 @@ function App() {
   activeIdRef.current = activeId
   tabRef.current = tab
   messagesRef.current = messages
-  useEffect(() => { notificationsEnabledRef.current = notificationsEnabled }, [notificationsEnabled])
-  useEffect(() => { notificationSoundEnabledRef.current = notificationSoundEnabled }, [notificationSoundEnabled])
+  useEffect(() => { notificationPreferencesRef.current = notificationPreferences }, [notificationPreferences])
+  useEffect(() => {
+    if (!showNotificationPanel) return
+    function closeNotificationPanel(event) {
+      if (!notificationPanelRef.current?.contains(event.target)) setShowNotificationPanel(false)
+    }
+    function handleNotificationPanelKey(event) {
+      if (event.key === 'Escape') setShowNotificationPanel(false)
+    }
+    document.addEventListener('pointerdown', closeNotificationPanel)
+    document.addEventListener('keydown', handleNotificationPanelKey)
+    return () => {
+      document.removeEventListener('pointerdown', closeNotificationPanel)
+      document.removeEventListener('keydown', handleNotificationPanelKey)
+    }
+  }, [showNotificationPanel])
 
   const activeConversation = conversations.find((conversation) => conversation.id === activeId)
   const isPlatformAdmin = session?.user?.app_metadata?.platform_role === 'admin'
@@ -553,6 +620,25 @@ function App() {
     setShowSettings(false)
   }
 
+  function applyNotificationReadState(notificationId, readAt) {
+    const previousReadAt = notificationReadStateRef.current.get(notificationId)
+    if (readAt && !previousReadAt) setUnreadNotificationsCount((count) => Math.max(0, count - 1))
+    notificationReadStateRef.current.set(notificationId, readAt)
+    setNotifications((current) => current.map((item) =>
+      item.id === notificationId ? { ...item, read_at: readAt } : item))
+  }
+
+  function removeNotificationFromState(notificationId) {
+    if (!notificationId) return
+    if (notificationReadStateRef.current.has(notificationId) &&
+      !notificationReadStateRef.current.get(notificationId)) {
+      setUnreadNotificationsCount((count) => Math.max(0, count - 1))
+    }
+    notificationReadStateRef.current.delete(notificationId)
+    notificationIdsRef.current.delete(notificationId)
+    setNotifications((current) => current.filter((item) => item.id !== notificationId))
+  }
+
   async function deleteNotification(notificationId) {
     const { data, error } = await supabase.from('notifications').delete()
       .eq('id', notificationId)
@@ -566,23 +652,22 @@ function App() {
       notify('This notification is no longer available.')
       return
     }
-    notificationIdsRef.current.delete(notificationId)
-    setNotifications((current) => current.filter((item) => item.id !== notificationId))
+    removeNotificationFromState(notificationId)
   }
 
   async function clearNotifications() {
     if (!notifications.length || !window.confirm('Delete all your notifications? This cannot be undone.')) return
-    const { data, error } = await supabase.from('notifications').delete()
-      .eq('user_id', session.user.id)
-      .select('id')
+    const { error } = await supabase.from('notifications').delete().eq('user_id', session.user.id)
     if (error) {
       notify(error.message)
       return
     }
-    const deletedIds = new Set((data || []).map((item) => item.id))
-    deletedIds.forEach((id) => notificationIdsRef.current.delete(id))
-    setNotifications((current) => current.filter((item) => !deletedIds.has(item.id)))
-    notify(deletedIds.size ? 'Notifications deleted.' : 'There are no notifications to delete.')
+    notificationIdsRef.current.clear()
+    notificationReadStateRef.current.clear()
+    setNotifications([])
+    setUnreadNotificationsCount(0)
+    setHasOlderNotifications(false)
+    notify('Notifications deleted.')
   }
 
   const enableNotificationSound = useCallback(async () => {
@@ -601,9 +686,9 @@ function App() {
   }, [notify])
 
   const playNotificationSound = useCallback(async () => {
-    const context = audioContextRef.current
-    if (!notificationSoundEnabledRef.current || !context) return
+    if (!notificationPreferencesRef.current.sound_enabled || !window.AudioContext) return
     try {
+      const context = audioContextRef.current || (audioContextRef.current = new window.AudioContext())
       if (context.state !== 'running') await context.resume()
       if (context.state !== 'running') return
       const oscillator = context.createOscillator()
@@ -622,6 +707,194 @@ function App() {
       notify(`Could not play notification sound: ${error.message}`)
     }
   }, [notify])
+
+  async function saveNotificationPreferences(updates) {
+    const next = { ...notificationPreferencesRef.current, ...updates }
+    const { data, error } = await supabase.from('notification_preferences')
+      .upsert({ user_id: session.user.id, ...next, updated_at: new Date().toISOString() }, { onConflict: 'user_id' })
+      .select('*').single()
+    if (error) {
+      notify(`Could not save notification settings: ${error.message}`)
+      return false
+    }
+    notificationPreferencesRef.current = data
+    setNotificationPreferences(data)
+    return true
+  }
+
+  async function setBrowserPushEnabled(enabled, silent = false) {
+    if (!enabled) {
+      let token = pushTokenRef.current
+      try {
+        if (!token && firebaseConfigured && 'serviceWorker' in navigator &&
+          'Notification' in window && Notification.permission === 'granted') {
+          const registration = await navigator.serviceWorker.getRegistration(import.meta.env.BASE_URL)
+          if (registration) {
+            const supported = await isSupported()
+            if (supported) {
+              const app = getApps().length ? getApp() : initializeApp(firebaseConfig)
+              token = await getToken(getMessaging(app), { vapidKey: firebaseVapidKey, serviceWorkerRegistration: registration })
+            }
+          }
+        }
+        if (token) {
+          const { error } = await supabase.functions.invoke('manage-push-subscription', {
+            body: { action: 'remove', token },
+          })
+          if (error) throw error
+        }
+        const saved = await saveNotificationPreferences({ browser_push_enabled: false })
+        if (!saved) return false
+        if (token && firebaseConfigured) {
+          const app = getApps().length ? getApp() : initializeApp(firebaseConfig)
+          await deleteToken(getMessaging(app))
+        }
+        pushTokenRef.current = ''
+        return true
+      } catch (error) {
+        notify(`Could not disable browser notifications: ${error.message}`)
+        return false
+      }
+    }
+
+    if (!('Notification' in window) || !('serviceWorker' in navigator) ||
+      !('PushManager' in window) || !window.isSecureContext) {
+      notify('This browser does not support background notifications.')
+      return false
+    }
+    if (!firebaseConfigured) {
+      notify('Browser push is not configured yet. Add the Firebase web config and VAPID key to the deployment environment.')
+      return false
+    }
+    if (Notification.permission === 'denied') {
+      notify('Notifications are blocked in this browser. Allow them in site settings, then try again.')
+      return false
+    }
+
+    try {
+      const permission = Notification.permission === 'granted'
+        ? 'granted'
+        : await Notification.requestPermission()
+      if (permission !== 'granted') {
+        notify('Browser notification permission was not granted.')
+        return false
+      }
+      const serviceWorkerUrl = new URL(`${import.meta.env.BASE_URL}firebase-messaging-sw.js`, window.location.origin)
+      Object.entries(firebaseConfig).forEach(([key, value]) => {
+        if (value) serviceWorkerUrl.searchParams.set(key, value)
+      })
+      const registration = await navigator.serviceWorker.register(serviceWorkerUrl.toString(), {
+        scope: import.meta.env.BASE_URL,
+      })
+      const supported = await isSupported()
+      if (!supported) {
+        notify('Firebase push messaging is not supported in this browser.')
+        return false
+      }
+      const app = getApps().length ? getApp() : initializeApp(firebaseConfig)
+      const token = await getToken(getMessaging(app), {
+        vapidKey: firebaseVapidKey,
+        serviceWorkerRegistration: registration,
+      })
+      if (!token) {
+        notify('Firebase did not provide a browser push token. Check the Firebase Web Push configuration.')
+        return false
+      }
+      const { error } = await supabase.functions.invoke('manage-push-subscription', {
+        body: { action: 'register', token },
+      })
+      if (error) throw error
+      pushTokenRef.current = token
+      if (!await saveNotificationPreferences({ browser_push_enabled: true })) {
+        await supabase.functions.invoke('manage-push-subscription', { body: { action: 'remove', token } })
+        pushTokenRef.current = ''
+        return false
+      }
+      if (!silent) notify('Browser notifications are enabled on this device.')
+      return true
+    } catch (error) {
+      notify(`Could not enable browser notifications: ${error.message}`)
+      return false
+    }
+  }
+
+  async function markNotificationRead(notification) {
+    if (notification.read_at) return
+    const readAt = new Date().toISOString()
+    const { data, error } = await supabase.from('notifications').update({ read_at: readAt })
+      .eq('id', notification.id).eq('user_id', session.user.id).is('read_at', null).select('id')
+    if (error) {
+      notify(`Could not mark notification as read: ${error.message}`)
+      return
+    }
+    if (data?.length) applyNotificationReadState(notification.id, readAt)
+  }
+
+  async function markAllNotificationsRead() {
+    if (!unreadNotificationsCount) return
+    const readAt = new Date().toISOString()
+    const { error } = await supabase.from('notifications').update({ read_at: readAt })
+      .eq('user_id', session.user.id).is('read_at', null)
+    if (error) {
+      notify(`Could not mark notifications as read: ${error.message}`)
+      return
+    }
+    setNotifications((current) => current.map((item) =>
+      item.read_at ? item : { ...item, read_at: readAt }))
+    notificationReadStateRef.current.forEach((value, id) => {
+      if (!value) notificationReadStateRef.current.set(id, readAt)
+    })
+    const { count, error: countError } = await supabase.from('notifications')
+      .select('id', { count: 'exact', head: true }).eq('user_id', session.user.id).is('read_at', null)
+    if (countError) notify(`Could not refresh notification count: ${countError.message}`)
+    else setUnreadNotificationsCount(count || 0)
+  }
+
+  async function loadOlderNotifications() {
+    const oldest = notifications.at(-1)
+    if (!oldest || !hasOlderNotifications || loadingOlderNotifications) return
+    setLoadingOlderNotifications(true)
+    const { data, error } = await supabase.from('notifications').select('*')
+      .eq('user_id', session.user.id)
+      .or(`created_at.lt.${oldest.created_at},and(created_at.eq.${oldest.created_at},id.lt.${oldest.id})`)
+      .order('created_at', { ascending: false }).order('id', { ascending: false })
+      .limit(NOTIFICATION_PAGE_SIZE)
+    setLoadingOlderNotifications(false)
+    if (error) {
+      notify(`Could not load older notifications: ${error.message}`)
+      return
+    }
+    const olderRows = data || []
+    olderRows.forEach((item) => notificationIdsRef.current.add(item.id))
+    olderRows.forEach((item) => notificationReadStateRef.current.set(item.id, item.read_at))
+    setNotifications((current) => {
+      const byId = new Map(current.map((item) => [item.id, item]))
+      olderRows.forEach((item) => byId.set(item.id, item))
+      return [...byId.values()].sort((a, b) =>
+        new Date(b.created_at) - new Date(a.created_at) || b.id.localeCompare(a.id))
+    })
+    setHasOlderNotifications(olderRows.length === NOTIFICATION_PAGE_SIZE)
+  }
+
+  async function openNotification(notification) {
+    await markNotificationRead(notification)
+    const conversationId = notification.data?.conversation_id
+    if (typeof conversationId === 'string') {
+      const conversation = conversations.find((item) => item.id === conversationId)
+      if (!conversation) {
+        notify('That conversation is no longer available to your account.')
+        return
+      }
+      setTab('chats')
+      setActiveId(conversation.id)
+      setShowMobileMenu(false)
+      return
+    }
+    if (notification.type === 'friend_request' || notification.type === 'friend_acceptance') {
+      setTab('contacts')
+      setShowMobileMenu(false)
+    }
+  }
 
   useEffect(() => {
     if (!session?.user?.id) {
@@ -699,22 +972,35 @@ function App() {
 
     const [{ data: memberRows, error: convError }, { data: summaryRows, error: summaryError }, { data: friendRows, error: friendError },
       { data: requestRows, error: requestError }, { data: notificationRows, error: notificationError },
-      { data: blockedRows, error: blockedError }, { data: archivedRows, error: archivedError }] = await Promise.all([
+      { data: unreadCountResult, error: unreadCountError }, { data: preferenceRow, error: preferenceError },
+      { data: blockedRows, error: blockedError },
+      { data: archivedRows, error: archivedError }] = await Promise.all([
       supabase.from('conversation_members').select('conversation_id, conversations(id, name, description, avatar_url, is_group, is_public, created_by, updated_at, conversation_members(user_id, role, profiles(id, username, full_name, avatar_url, bio, show_online_status)))').eq('user_id', user.id),
       supabase.rpc('get_conversation_summaries'),
       supabase.from('friendships').select('user_id, friend_id, profiles!friendships_friend_id_fkey(id, username, full_name, avatar_url, bio, show_online_status)').eq('user_id', user.id),
       supabase.from('friend_requests')
         .select('id,sender_id,receiver_id,status,created_at,sender:profiles!friend_requests_sender_id_fkey(id,username,full_name,avatar_url),receiver:profiles!friend_requests_receiver_id_fkey(id,username,full_name,avatar_url)')
         .or(`sender_id.eq.${user.id},receiver_id.eq.${user.id}`).neq('status', 'accepted'),
-      supabase.from('notifications').select('*').eq('user_id', user.id).order('created_at', { ascending: false }).limit(25),
+      supabase.from('notifications').select('*').eq('user_id', user.id)
+        .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(NOTIFICATION_PAGE_SIZE),
+      supabase.from('notifications').select('id', { count: 'exact', head: true })
+        .eq('user_id', user.id).is('read_at', null),
+      supabase.from('notification_preferences').select('*').eq('user_id', user.id).maybeSingle(),
       supabase.from('blocked_users').select('blocked_id').eq('blocker_id', user.id),
       supabase.rpc('get_my_archived_conversations'),
     ])
-    if ([convError, friendError, requestError, notificationError, blockedError].some((error) => error?.code === 'PGRST205')) {
+    if ([convError, friendError, requestError, notificationError, unreadCountError, blockedError].some((error) => error?.code === 'PGRST205')) {
       setDatabaseSetupRequired(true)
       return
     }
-    for (const loadError of [convError, friendError, requestError, notificationError, blockedError]) if (loadError) notify(loadError.message)
+    for (const loadError of [convError, friendError, requestError, notificationError, unreadCountError, blockedError]) if (loadError) notify(loadError.message)
+    if (preferenceError?.code === 'PGRST205') {
+      setNotificationPreferencesAvailable(false)
+      notify('Apply the notification preferences and web push migration to enable notification settings.')
+    } else {
+      setNotificationPreferencesAvailable(true)
+      if (preferenceError) notify(preferenceError.message)
+    }
     if (archivedError) notify(archivedError.code === 'PGRST202'
       ? 'Archived chats need supabase/migrations/20261217000000_per_user_archived_chats.sql applied in Supabase. Refresh the app afterward.'
       : archivedError.message)
@@ -771,11 +1057,44 @@ function App() {
     setBlockedUsers((blockedRows || []).map((row) => row.blocked_id))
     const loadedNotifications = notificationRows || []
     notificationIdsRef.current = new Set(loadedNotifications.map((item) => item.id))
+    notificationReadStateRef.current = new Map(loadedNotifications.map((item) => [item.id, item.read_at]))
     setNotifications(loadedNotifications)
+    setUnreadNotificationsCount(unreadCountResult?.count || 0)
+    setHasOlderNotifications(loadedNotifications.length === NOTIFICATION_PAGE_SIZE)
+    const loadedPreferences = { ...DEFAULT_NOTIFICATION_PREFERENCES, ...(preferenceRow || {}) }
+    notificationPreferencesRef.current = loadedPreferences
+    setNotificationPreferences(loadedPreferences)
     setActiveId((current) => current && normalized.some((conversation) => conversation.id === current) ? current : null)
   }, [session, notify])
 
   useEffect(() => { if (session) loadWorkspace() }, [session, loadWorkspace])
+
+  useEffect(() => {
+    if (!session?.user?.id || !notificationPreferencesAvailable ||
+      !notificationPreferences.browser_push_enabled || !firebaseConfigured ||
+      !('Notification' in window) || Notification.permission !== 'granted' ||
+      pushTokenRef.current) return
+    void setBrowserPushEnabled(true, true)
+  }, [session?.user?.id, notificationPreferencesAvailable, notificationPreferences.browser_push_enabled])
+
+  useEffect(() => {
+    if (!session?.user?.id) return
+    const url = new URL(window.location.href)
+    const conversationId = url.searchParams.get('conversation')
+    if (conversationId && conversations.some((conversation) => conversation.id === conversationId)) {
+      setTab('chats')
+      setActiveId(conversationId)
+      setShowMobileMenu(false)
+      url.searchParams.delete('conversation')
+      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
+      return
+    }
+    if (url.searchParams.get('activity') === 'people') {
+      setTab('contacts')
+      url.searchParams.delete('activity')
+      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
+    }
+  }, [session?.user?.id, conversations])
 
   useEffect(() => {
     if (tab !== 'groups' || !session?.user?.id) return
@@ -818,22 +1137,58 @@ function App() {
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'friend_requests', filter: `receiver_id=eq.${session.user.id}` }, () => loadWorkspace())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'friend_requests', filter: `sender_id=eq.${session.user.id}` }, () => loadWorkspace())
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${session.user.id}` }, (payload) => {
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${session.user.id}` }, (payload) => {
+        if (payload.eventType === 'UPDATE' && payload.new?.id) {
+          if (payload.new.read_at) applyNotificationReadState(payload.new.id, payload.new.read_at)
+          setNotifications((current) => current.map((item) =>
+            item.id === payload.new.id ? { ...item, ...payload.new } : item))
+          return
+        }
+        if (payload.eventType === 'DELETE') {
+          const deletedId = payload.old?.id
+          if (!deletedId) return
+          removeNotificationFromState(deletedId)
+          supabase.from('notifications').select('id', { count: 'exact', head: true })
+            .eq('user_id', session.user.id).is('read_at', null)
+            .then(({ count, error }) => {
+              if (error) notify(`Could not refresh notification count: ${error.message}`)
+              else setUnreadNotificationsCount(count || 0)
+            })
+          return
+        }
+        if (payload.eventType !== 'INSERT') return
         if (!payload.new?.id || notificationIdsRef.current.has(payload.new.id)) return
         notificationIdsRef.current.add(payload.new.id)
+        notificationReadStateRef.current.set(payload.new.id, payload.new.read_at)
         setNotifications((current) => current.some((item) => item.id === payload.new.id)
           ? current
-          : [payload.new, ...current].slice(0, 100))
+          : [payload.new, ...current])
+        if (!payload.new.read_at) setUnreadNotificationsCount((count) => count + 1)
         playNotificationSound()
-        if (notificationsEnabledRef.current && 'Notification' in window && Notification.permission === 'granted') {
-          new Notification(payload.new.title || 'Anveshan Chat', {
-            body: payload.new.body || 'You have a new update.',
-            silent: true,
-            tag: payload.new.id,
-          })
+        if (notificationPreferencesRef.current.browser_push_enabled &&
+          'Notification' in window && Notification.permission === 'granted' &&
+          'serviceWorker' in navigator) {
+          navigator.serviceWorker.ready.then((registration) => registration.showNotification(
+            payload.new.title || 'Anveshan Chat',
+            {
+              body: getNotificationBody(payload.new, notificationPreferencesRef.current.show_preview),
+              silent: true,
+              tag: payload.new.id,
+              data: { url: getNotificationTargetUrl(payload.new) },
+            },
+          )).catch((error) => notify(`Could not show browser notification: ${error.message}`))
         }
       })
-      .subscribe((status) => {
+    if (notificationPreferencesAvailable) {
+      channel.on('postgres_changes', { event: '*', schema: 'public', table: 'notification_preferences', filter: `user_id=eq.${session.user.id}` }, (payload) => {
+        const nextPreferences = payload.new?.user_id
+          ? { ...DEFAULT_NOTIFICATION_PREFERENCES, ...payload.new }
+          : DEFAULT_NOTIFICATION_PREFERENCES
+        notificationPreferencesRef.current = nextPreferences
+        setNotificationPreferences(nextPreferences)
+      })
+    }
+    channel.subscribe((status) => {
         if (status === 'SUBSCRIBED') setConnectionStatus('connected')
         else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') setConnectionStatus('disconnected')
         else setConnectionStatus('connecting')
@@ -866,19 +1221,7 @@ function App() {
       supabase.from('profiles').update({ is_online: false, last_seen_at: new Date().toISOString() }).eq('id', session.user.id)
         .then(({ error }) => { if (error) notify(error.message) })
     }
-  }, [session, loadWorkspace, notify, playNotificationSound])
-
-  useEffect(() => {
-    if (tab !== 'notifications' || !session?.user) return
-    const unread = notifications.filter((item) => !item.read_at).map((item) => item.id)
-    if (!unread.length) return
-    const readAt = new Date().toISOString()
-    supabase.from('notifications').update({ read_at: readAt }).eq('user_id', session.user.id).is('read_at', null).in('id', unread)
-      .then(({ error }) => {
-        if (error) notify(error.message)
-        else setNotifications((current) => current.map((item) => unread.includes(item.id) ? { ...item, read_at: readAt } : item))
-      })
-  }, [tab, session, notifications, notify])
+  }, [session, loadWorkspace, notify, playNotificationSound, notificationPreferencesAvailable])
 
   useEffect(() => {
     if (!activeId || !session?.user) { setMessages([]); setHasOlderMessages(false); setMessagesLoading(false); return }
@@ -1062,9 +1405,6 @@ function App() {
     document.documentElement.dataset.theme = theme
     localStorage.setItem('chatter-theme', theme)
   }, [theme])
-  useEffect(() => { localStorage.setItem('chatter-notifications', String(notificationsEnabled)) }, [notificationsEnabled])
-  useEffect(() => { localStorage.setItem('chatter-notification-sound', String(notificationSoundEnabled)) }, [notificationSoundEnabled])
-
   useEffect(() => {
     if (!session?.user || !activeId) return
     const timeout = window.setTimeout(() => {
@@ -1722,9 +2062,44 @@ function App() {
   }
 
   async function signOut() {
+    try {
+      let token = pushTokenRef.current
+      if (!token && firebaseConfigured && 'serviceWorker' in navigator &&
+        'Notification' in window && Notification.permission === 'granted') {
+        const registration = await navigator.serviceWorker.getRegistration(import.meta.env.BASE_URL)
+        if (registration && await isSupported()) {
+          const app = getApps().length ? getApp() : initializeApp(firebaseConfig)
+          token = await getToken(getMessaging(app), { vapidKey: firebaseVapidKey, serviceWorkerRegistration: registration })
+        }
+      }
+      if (token) {
+        const { error } = await supabase.functions.invoke('manage-push-subscription', {
+          body: { action: 'remove', token },
+        })
+        if (error) notify(`Could not remove this device's push subscription: ${error.message}`)
+      }
+      if (token && firebaseConfigured) {
+        const app = getApps().length ? getApp() : initializeApp(firebaseConfig)
+        await deleteToken(getMessaging(app))
+      }
+      pushTokenRef.current = ''
+    } catch (error) {
+      notify(`Could not clean up this device's push subscription: ${error.message}`)
+    }
     const { error } = await supabase.auth.signOut()
     if (error) notify(error.message)
-    else { setProfile(null); setConversations([]); setMessages([]) }
+    else {
+      setProfile(null)
+      setConversations([])
+      setMessages([])
+      setNotifications([])
+      notificationIdsRef.current.clear()
+      notificationReadStateRef.current.clear()
+      setUnreadNotificationsCount(0)
+      setHasOlderNotifications(false)
+      notificationPreferencesRef.current = DEFAULT_NOTIFICATION_PREFERENCES
+      setNotificationPreferences(DEFAULT_NOTIFICATION_PREFERENCES)
+    }
   }
 
   async function deleteAccount() {
@@ -1757,11 +2132,11 @@ function App() {
     theme,
     setTheme,
     notify,
-    notificationsEnabled,
-    setNotificationsEnabled,
-    notificationSoundEnabled,
-    setNotificationSoundEnabled,
+    notificationPreferences,
+    onSaveNotificationPreferences: saveNotificationPreferences,
+    onSetBrowserPushEnabled: setBrowserPushEnabled,
     enableNotificationSound,
+    conversations,
   }
 
   if (!supabase) return <div className="setup-screen"><div className="setup-card"><div className="brand"><span className="brand-mark"><MessageCircle size={23} /></span>Anveshan Chat</div><h1>Almost there.</h1><p>Set the Supabase project URL and anon key below. For local development, add them to <code>.env</code>; for Cloudflare Pages, add them as build environment variables in the Pages project settings.</p><pre>VITE_SUPABASE_URL=https://…supabase.co{'\n'}VITE_SUPABASE_ANON_KEY=…</pre><p>Vite embeds these values at build time, so rebuild or redeploy after changing them. See <a href="./README.md">README.md</a> for deployment and database setup.</p></div></div>
@@ -1787,6 +2162,7 @@ function App() {
 
   const startTyping = () => typingChannel.current?.send({ type: 'broadcast', event: 'typing', payload: { userId: session.user.id, isTyping: true } })
   const unreadTotal = conversations.reduce((sum, conversation) => sum + conversation.unread, 0)
+  const unreadNotificationCount = notificationPreferences.in_app_enabled ? unreadNotificationsCount : 0
   const appClass = `app-shell ${activeConversation ? 'conversation-open' : ''} ${sidebarCollapsed ? 'sidebar-is-collapsed' : ''}`
   const inboxConversations = filteredConversations.filter((conversation) => !conversation.archived_at)
   const archivedConversations = filteredConversations.filter((conversation) => Boolean(conversation.archived_at))
@@ -1921,9 +2297,26 @@ function App() {
       <aside className={`sidebar ${showMobileMenu ? 'mobile-menu-open' : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
         <header className="sidebar-header">
           <div className="brand"><span className="brand-mark"><MessageCircle size={21} /></span><span className="brand-label">Anveshan Chat</span></div>
-          <div className="header-actions">
+          <div className="header-actions" ref={notificationPanelRef}>
             <button className="icon-button sidebar-collapsed-search" aria-label="Find teammates" title="Find teammates" onClick={() => { setTab('search'); setUserSearch('') }}><Search size={18} /></button>
-            <button className="icon-button" aria-label="Notifications" onClick={() => setTab(tab === 'notifications' ? 'chats' : 'notifications')}><Bell size={18} />{notifications.some((item) => !item.read_at) && <i className="notification-dot" />}</button>
+            <button className="icon-button" aria-label={`Notifications${unreadNotificationCount ? `, ${unreadNotificationCount} unread` : ''}`} aria-expanded={showNotificationPanel} aria-controls="notification-popover" onClick={() => setShowNotificationPanel((open) => !open)}><Bell size={18} />{unreadNotificationCount > 0 && <span className="notification-count-badge">{unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}</span>}</button>
+            {showNotificationPanel && <section className="notification-popover" id="notification-popover" role="dialog" aria-label="Recent notifications">
+              <header><strong>Notifications</strong>{unreadNotificationCount > 0 && <button className="notification-text-action" onClick={markAllNotificationsRead}>Mark all read</button>}</header>
+              {!notificationPreferences.in_app_enabled
+                ? <div className="notification-popover-empty"><Bell size={20} /><strong>In-app notifications are off</strong><small>Turn them on in Settings to see activity.</small></div>
+                : notifications.length
+                  ? <div className="notification-popover-list">{notifications.slice(0, 5).map((notification) => <div className={`notification-popover-row ${notification.read_at ? '' : 'activity-row-unread'}`} key={notification.id}>
+                    <button className="notification-popover-item" onClick={() => { setShowNotificationPanel(false); void openNotification(notification) }}>
+                      <strong>{notification.title || 'Anveshan Chat update'}</strong>
+                      <small>{getNotificationBody(notification, notificationPreferences.show_preview)}</small>
+                      <time dateTime={notification.created_at}>{formatNotificationTime(notification.created_at)}</time>
+                    </button>
+                    {!notification.read_at && <span className="activity-unread-indicator" aria-label="Unread" />}
+                    <button className="icon-button notification-delete-button" onClick={() => deleteNotification(notification.id)} title="Delete notification" aria-label={`Delete notification: ${notification.title || notification.type}`}><Trash2 size={14} /></button>
+                  </div>)}</div>
+                  : <div className="notification-popover-empty"><Bell size={20} /><strong>You're all caught up</strong><small>Your latest activity will show up here.</small></div>}
+              <footer><button onClick={() => { setShowNotificationPanel(false); setTab('notifications') }}>View notification history</button></footer>
+            </section>}
             <button className="icon-button" aria-label="Settings" onClick={openSettingsPage}><Settings size={18} /></button>
           </div>
         </header>
@@ -1942,7 +2335,7 @@ function App() {
           <button title="Archived chats" className={tab === 'archived' ? 'nav-item selected' : 'nav-item'} onClick={() => setTab('archived')}><Archive size={18} /><span className="nav-label">Archived</span>{archivedConversations.length > 0 && <span className="nav-count">{archivedConversations.length}</span>}</button>
           {isPlatformAdmin && <button title="Admin console" className={tab === 'admin' ? 'nav-item selected' : 'nav-item'} onClick={() => { setActiveId(null); setShowInfo(false); setTab('admin'); setShowMobileMenu(false) }}><ShieldCheck size={18} /><span className="nav-label">Admin</span></button>}
         </nav>
-        <div className="list-heading"><span>{tab === 'admin' ? 'ADMIN CONSOLE' : tab === 'chats' ? 'CHATS' : tab === 'archived' ? 'ARCHIVED CHATS' : tab === 'groups' ? 'GROUPS' : tab === 'contacts' ? 'PEOPLE' : tab === 'search' ? 'FIND TEAMMATES' : tab === 'notifications' ? 'RECENT ACTIVITY' : 'CHATS'}</span>{(tab === 'chats' || tab === 'groups') && <button className="icon-button small-icon" onClick={() => setShowGroup(true)} title="Create a group"><Plus size={17} /></button>}{tab === 'notifications' && notifications.length > 0 && <button className="icon-button small-icon notification-clear-button" onClick={clearNotifications} title="Delete all notifications" aria-label="Delete all notifications"><Trash2 size={15} /></button>}<button className="icon-button small-icon sidebar-collapse-toggle" aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-pressed={sidebarCollapsed} onClick={toggleSidebar}><Menu size={17} /></button></div>
+        <div className="list-heading"><span>{tab === 'admin' ? 'ADMIN CONSOLE' : tab === 'chats' ? 'CHATS' : tab === 'archived' ? 'ARCHIVED CHATS' : tab === 'groups' ? 'GROUPS' : tab === 'contacts' ? 'PEOPLE' : tab === 'search' ? 'FIND TEAMMATES' : tab === 'notifications' ? 'NOTIFICATIONS' : 'CHATS'}</span>{(tab === 'chats' || tab === 'groups') && <button className="icon-button small-icon" onClick={() => setShowGroup(true)} title="Create a group"><Plus size={17} /></button>}{tab === 'notifications' && <div className="notification-list-actions">{unreadNotificationCount > 0 && <button className="notification-text-action" onClick={markAllNotificationsRead}>Mark all read</button>}{notifications.length > 0 && <button className="icon-button small-icon notification-clear-button" onClick={clearNotifications} title="Delete all notifications" aria-label="Delete all notifications"><Trash2 size={15} /></button>}</div>}<button className="icon-button small-icon sidebar-collapse-toggle" aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-pressed={sidebarCollapsed} onClick={toggleSidebar}><Menu size={17} /></button></div>
         <div className="sidebar-list" onTouchStart={handlePullTouchStart} onTouchMove={handlePullTouchMove} onTouchEnd={handlePullTouchEnd} onTouchCancel={cancelPullGesture}>
           {renderPullRefreshIndicator()}
           {tab === 'chats' && (inboxConversations.length ? <>
@@ -2028,7 +2421,20 @@ function App() {
               </div>
             </div>
           })}{!searching && userSearch && !searchResults.length && <div className="empty-sidebar"><strong>No one found</strong><span>Check the spelling or try their exact username or ID.</span></div>}<div className="search-hint"><Info size={14} />Search exact usernames or unique Anveshan IDs.</div></>}
-          {tab === 'notifications' && (notifications.length ? notifications.map((notification) => <div className="activity-row" key={notification.id}><span className="activity-icon"><Bell size={15} /></span><span><strong>{notification.title || 'Anveshan Chat update'}</strong><small>{notification.body || notification.type}</small><small>{formatTime(notification.created_at)}</small></span><button className="icon-button notification-delete-button" onClick={() => deleteNotification(notification.id)} title="Delete notification" aria-label={`Delete notification: ${notification.title || notification.type}`}><Trash2 size={15} /></button></div>) : <div className="empty-sidebar"><div className="empty-icon"><Bell size={20} /></div><strong>Nothing new</strong><span>Your latest activity will appear here.</span></div>)}
+          {tab === 'notifications' && (!notificationPreferences.in_app_enabled
+            ? <div className="empty-sidebar"><div className="empty-icon"><Bell size={20} /></div><strong>In-app notifications are off</strong><span>Turn them on in Settings to see activity here.</span></div>
+            : notifications.length
+              ? <>{notifications.map((notification) => <div className={`activity-row ${notification.read_at ? '' : 'activity-row-unread'}`} key={notification.id}>
+                <span className="activity-icon"><Bell size={15} /></span>
+                <button className="activity-open" onClick={() => openNotification(notification)} aria-label={`${notification.read_at ? '' : 'Unread: '}${notification.title || 'Anveshan Chat update'}. ${getNotificationBody(notification, notificationPreferences.show_preview)}. Open`}>
+                  <strong>{notification.title || 'Anveshan Chat update'}</strong>
+                  <small>{getNotificationBody(notification, notificationPreferences.show_preview)}</small>
+                  <time dateTime={notification.created_at}>{formatNotificationTime(notification.created_at)}</time>
+                </button>
+                {!notification.read_at && <span className="activity-unread-indicator" aria-label="Unread" />}
+                <button className="icon-button notification-delete-button" onClick={() => deleteNotification(notification.id)} title="Delete notification" aria-label={`Delete notification: ${notification.title || notification.type}`}><Trash2 size={15} /></button>
+              </div>)}{hasOlderNotifications && <button className="load-notifications-button" onClick={loadOlderNotifications} disabled={loadingOlderNotifications}>{loadingOlderNotifications ? 'Loading notifications…' : 'Load older notifications'}</button>}</>
+              : <div className="empty-sidebar"><div className="empty-icon"><Bell size={20} /></div><strong>You're all caught up</strong><span>Your latest activity will appear here.</span></div>)}
         </div>
         <footer className="sidebar-footer">
           <div className={`footer-status connection-${connectionStatus}`} role="status" aria-live="polite"><i />{connectionStatus === 'connected' ? 'Connected' : connectionStatus === 'disconnected' ? 'Reconnecting…' : 'Connecting…'}</div>
@@ -2354,7 +2760,7 @@ function GroupAddMembers({ friends, busyId, onAdd }) {
   </section>
 }
 
-function SettingsModal({ profile, email, blockedUsers, onUnblock, onDeleteAccount, onClose, onSignOut, onSave, theme, setTheme, notify, notificationsEnabled, setNotificationsEnabled, notificationSoundEnabled, setNotificationSoundEnabled, enableNotificationSound, standalone = false }) {
+function SettingsModal({ profile, email, blockedUsers, conversations, onUnblock, onDeleteAccount, onClose, onSignOut, onSave, theme, setTheme, notify, notificationPreferences, onSaveNotificationPreferences, onSetBrowserPushEnabled, enableNotificationSound, standalone = false }) {
   const [section, setSection] = useState(() => window.location.hash === '#settings/profile' ? 'profile' : 'privacy')
   const [form, setForm] = useState({
     discoverable: profile?.discoverable ?? true,
@@ -2372,7 +2778,20 @@ function SettingsModal({ profile, email, blockedUsers, onUnblock, onDeleteAccoun
   const [avatarCropFile, setAvatarCropFile] = useState(null)
   const [changingPassword, setChangingPassword] = useState(false)
   const [password, setPassword] = useState('')
+  const [notificationForm, setNotificationForm] = useState({
+    ...DEFAULT_NOTIFICATION_PREFERENCES,
+    ...notificationPreferences,
+    muted_conversation_ids: notificationPreferences.muted_conversation_ids || [],
+  })
   const avatarInput = useRef(null)
+
+  useEffect(() => {
+    setNotificationForm({
+      ...DEFAULT_NOTIFICATION_PREFERENCES,
+      ...notificationPreferences,
+      muted_conversation_ids: notificationPreferences.muted_conversation_ids || [],
+    })
+  }, [notificationPreferences])
 
   useEffect(() => {
     setProfileForm({
@@ -2441,6 +2860,38 @@ function SettingsModal({ profile, email, blockedUsers, onUnblock, onDeleteAccoun
     else { notify('Password updated.'); setPassword('') }
   }
 
+  async function saveNotificationSettings(event) {
+    event.preventDefault()
+    if (notificationForm.sound_enabled && !notificationPreferences.sound_enabled &&
+      !await enableNotificationSound()) return
+    const dndUntil = notificationForm.dnd_until
+      ? new Date(notificationForm.dnd_until).toISOString()
+      : null
+    const saved = await onSaveNotificationPreferences({
+      ...notificationForm,
+      dnd_until: dndUntil,
+    })
+    if (saved) notify('Notification preferences saved.')
+  }
+
+  function localDateTimeValue(value) {
+    if (!value) return ''
+    const date = new Date(value)
+    if (Number.isNaN(date.getTime())) return ''
+    const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+    return localDate.toISOString().slice(0, 16)
+  }
+
+  function toggleMutedConversation(conversationId) {
+    const mutedIds = notificationForm.muted_conversation_ids
+    setNotificationForm({
+      ...notificationForm,
+      muted_conversation_ids: mutedIds.includes(conversationId)
+        ? mutedIds.filter((id) => id !== conversationId)
+        : [...mutedIds, conversationId],
+    })
+  }
+
   const sections = [
     { id: 'profile', title: 'Profile', icon: UserRound },
     { id: 'privacy', title: 'Privacy & visibility', icon: Users },
@@ -2501,20 +2952,35 @@ function SettingsModal({ profile, email, blockedUsers, onUnblock, onDeleteAccoun
             <label className="setting-option"><span><strong>Last seen</strong><small>Show when you were last active to other people.</small></span><input type="checkbox" checked={form.show_last_seen} onChange={(event) => setForm({ ...form, show_last_seen: event.target.checked })} /></label>
             <div className="settings-save-row"><button className="primary-button" disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button></div>
           </form>}
-          {section === 'notifications' && <div className="settings-options">
-            <label className="setting-option"><span><strong>Browser notifications</strong><small>Show a notification when new activity arrives.</small></span><input type="checkbox" checked={notificationsEnabled} onChange={async (event) => {
-              if (!event.target.checked) { setNotificationsEnabled(false); return }
-              if (!('Notification' in window)) { notify('This browser does not support notifications.'); return }
-              const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission()
-              if (permission === 'granted') setNotificationsEnabled(true)
-              else notify('Browser notification permission was not granted.')
-            }} /></label>
-            <label className="setting-option"><span><strong>Notification sound</strong><small>Play a short sound for new activity.</small></span><input type="checkbox" checked={notificationSoundEnabled} onChange={async (event) => {
-              if (!event.target.checked) { setNotificationSoundEnabled(false); return }
-              if (await enableNotificationSound()) setNotificationSoundEnabled(true)
-            }} /></label>
-            <div className="settings-info-card"><Bell size={17} /><span>Desktop notifications appear only while Anveshan Chat is open and browser permission is enabled.</span></div>
-          </div>}
+          {section === 'notifications' && <form className="settings-options notification-settings" onSubmit={saveNotificationSettings}>
+            <div className="setting-option notification-push-setting">
+              <span><strong>Browser push notifications</strong><small>Receive alerts on this device when Anveshan Chat is in the background.</small></span>
+              <button type="button" disabled={!notificationPreferences.browser_push_enabled && 'Notification' in window && Notification.permission === 'denied'} className={notificationPreferences.browser_push_enabled ? 'subtle-button' : 'primary-button'} onClick={() => onSetBrowserPushEnabled(!notificationPreferences.browser_push_enabled)}>
+                {notificationPreferences.browser_push_enabled ? 'Disable' : 'Enable notifications'}
+              </button>
+            </div>
+            {'Notification' in window && Notification.permission === 'denied' && <div className="notification-permission-note" role="status">Notifications are blocked by this browser. Allow them in the site settings before enabling push.</div>}
+            <label className="setting-option"><span><strong>In-app notifications</strong><small>Keep activity in your notification history and show the unread badge.</small></span><input type="checkbox" checked={notificationForm.in_app_enabled} onChange={(event) => setNotificationForm({ ...notificationForm, in_app_enabled: event.target.checked })} /></label>
+            <label className="setting-option"><span><strong>Message sounds</strong><small>Play a short sound for incoming activity while the app is open.</small></span><input type="checkbox" checked={notificationForm.sound_enabled} onChange={(event) => setNotificationForm({ ...notificationForm, sound_enabled: event.target.checked })} /></label>
+            <label className="setting-option"><span><strong>Group notifications</strong><small>Include messages and invitations from group conversations.</small></span><input type="checkbox" checked={notificationForm.group_notifications_enabled} onChange={(event) => setNotificationForm({ ...notificationForm, group_notifications_enabled: event.target.checked })} /></label>
+            <label className="setting-option"><span><strong>Show message previews</strong><small>Include message text in alerts and notification history.</small></span><input type="checkbox" checked={notificationForm.show_preview} onChange={(event) => setNotificationForm({ ...notificationForm, show_preview: event.target.checked })} /></label>
+            <div className="notification-dnd-block">
+              <label className="setting-option"><span><strong>Do Not Disturb</strong><small>Pause notifications until the selected time, or leave it blank for no end time.</small></span><input type="checkbox" checked={notificationForm.dnd_enabled} onChange={(event) => setNotificationForm({ ...notificationForm, dnd_enabled: event.target.checked })} /></label>
+              {notificationForm.dnd_enabled && <label className="settings-field">Resume notifications at<input type="datetime-local" value={localDateTimeValue(notificationForm.dnd_until)} min={localDateTimeValue(new Date().toISOString())} onChange={(event) => setNotificationForm({ ...notificationForm, dnd_until: event.target.value ? new Date(event.target.value).toISOString() : null })} /></label>}
+            </div>
+            <fieldset className="muted-conversations">
+              <legend>Muted conversations</legend>
+              {conversations.length
+                ? conversations.map((conversation) => {
+                  const person = conversation.members?.find((member) => member.id !== profile?.id)
+                  const title = conversation.is_group ? conversation.name : person?.full_name || person?.username || 'Direct message'
+                  return <label key={conversation.id}><span>{title}</span><input type="checkbox" checked={notificationForm.muted_conversation_ids.includes(conversation.id)} onChange={() => toggleMutedConversation(conversation.id)} /></label>
+                })
+                : <small>No conversations to mute yet.</small>}
+            </fieldset>
+            <div className="settings-save-row"><button type="submit" className="primary-button">Save notification settings</button></div>
+            <div className="settings-info-card"><Bell size={17} /><span>Background push requires Firebase Web Push configuration and the deployed Supabase notification functions. Permission is requested only when you choose Enable notifications.</span></div>
+          </form>}
           {section === 'appearance' && <div className="settings-options">
             <div className="setting-option"><span><strong>Theme</strong><small>Choose the appearance used on this device.</small></span><div className="theme-choice"><button className={theme === 'light' ? 'theme-choice-selected' : ''} onClick={() => setTheme('light')}><span className="theme-preview theme-preview-light" />Light</button><button className={theme === 'dark' ? 'theme-choice-selected' : ''} onClick={() => setTheme('dark')}><span className="theme-preview theme-preview-dark" />Dark</button></div></div>
           </div>}
