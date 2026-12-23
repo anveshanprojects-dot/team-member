@@ -10,8 +10,11 @@ if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId &&
     const data = payload.data || {}
     const url = new URL(data.url || '/', self.location.origin)
     if (url.origin !== self.location.origin) return
-    self.registration.showNotification(data.title || 'Anveshan Chat', {
+    const iconUrl = new URL('./pingr-icon.png', self.registration.scope).toString()
+    self.registration.showNotification(data.title || 'Pingr', {
       body: data.body || 'You have a new update.',
+      icon: iconUrl,
+      badge: iconUrl,
       tag: data.notificationId || undefined,
       data: { url: url.toString() },
     })
