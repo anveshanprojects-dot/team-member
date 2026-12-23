@@ -337,7 +337,6 @@ html[data-theme=dark] .mobile-bottom-nav { background: #17231f; border-color: #2
   .chat-area-active { visibility: visible; transform: translateX(0); opacity: 1; }
   .welcome-panel { display: none; }.app-shell:not(.conversation-open) .chat-area { visibility: visible; inset: 0 0 65px; transform: none; opacity: 1; pointer-events: none; }
   .app-shell:not(.conversation-open) .chat-area .mobile-menu-button { position: absolute; z-index: 2; top: 11px; left: 12px; display: grid; pointer-events: auto; }
-  .app-shell:not(.conversation-open) .chat-area::before { content: ''; position: absolute; top: 10px; left: 57px; width: 160px; height: 38px; background: url("./assets/pingr-wordmark.png") center left / contain no-repeat; }
   .mobile-bottom-nav { position: absolute; z-index: 8; right: 0; bottom: 0; left: 0; height: 65px; display: grid; grid-template-columns: repeat(4, 1fr); padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid var(--line); background: var(--paper); }
   .mobile-bottom-nav button { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 4px; color: #8b9993; border: 0; background: transparent; font-size: 9px; }
   .mobile-bottom-nav button.mobile-nav-selected { color: var(--green-2); }.mobile-bottom-nav button.mobile-nav-selected svg { stroke-width: 2.5; }
@@ -467,7 +466,6 @@ html[data-theme=dark] .welcome-tip { border-color: #283a34; }
   .workspace-summary button { min-width: 0; justify-content: center; }
   .workspace-secure { display: none; }
   .workspace-topbar { min-height: 55px; flex-basis: 55px; }
-  .app-shell:not(.conversation-open) .chat-area::before { display: none; }
 }
 .profile-view { width: min(100%, 530px); padding: 24px 28px; }
 .profile-identity { display: flex; align-items: center; gap: 16px; padding: 21px 0; margin: 4px 0 19px; border-bottom: 1px solid var(--line); }
@@ -1029,10 +1027,6 @@ html[data-theme=dark] ::selection { color: #e7eef7; background: #214f79; }
 @media (max-width: 700px) {
   .search-result .result-actions { width: calc(100% - 38px); margin-left: 38px; }
   .public-profile-modal { width: 100%; }
-  .app-shell:not(.conversation-open) .chat-area::before {
-    width: 210px;
-    background-image: url("./assets/pingr-wordmark.png");
-  }
 }
 
 .voice-stop-button, .voice-stop-button:hover:not(:disabled) { color: #fff; background: #d9433d; }
@@ -1319,6 +1313,10 @@ html[data-theme=dark] .image-gallery-grid a { background: #172638; }
 .notification-push-setting { gap: 10px; }
 .notification-push-setting .primary-button, .notification-push-setting .subtle-button { min-height: 34px; flex: 0 0 auto; padding-inline: 10px; font-size: 10px; }
 .notification-permission-note { padding: 10px 12px; color: #8a5b25; border: 1px solid #f1e0c3; border-radius: 8px; background: #fff9ee; font-size: 10px; line-height: 1.5; }
+.registered-push-devices { padding-top: 16px; }
+.registered-push-devices-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--ink); font-size: 10px; font-weight: 600; }
+.registered-push-devices-heading .subtle-button { min-height: 28px; padding-inline: 9px; font-size: 9px; }
+.registered-push-devices-empty { padding: 14px 0; color: var(--muted); font-size: 10px; }
 .notification-dnd-block { border-bottom: 1px solid var(--line); }
 .notification-dnd-block .setting-option { border-bottom: 0; }
 .notification-dnd-block .settings-field { margin: 0 0 15px; }
@@ -1345,4 +1343,137 @@ html[data-theme=dark] .notification-permission-note { color: #f0c98e; border-col
 @media (prefers-reduced-motion: reduce) {
   .activity-open, .notification-text-action { transition: none; }
   .notification-popover { animation: none; }
+}
+
+/* Pingr icon and wordmark presentation */
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.brand-mark {
+  width: 31px;
+  height: 31px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 9px;
+  background: transparent;
+  box-shadow: none;
+  overflow: hidden;
+}
+.brand-mark img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.brand-mark-compact {
+  display: none;
+}
+.brand-wordmark {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  flex: 0 0 auto;
+}
+.brand-wordmark img {
+  display: block;
+  height: 100%;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+}
+.brand-wordmark-light,
+html[data-theme=dark] .brand-wordmark {
+  height: 36px;
+  padding: 5px 11px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, .96);
+  box-shadow: 0 6px 18px rgba(0, 15, 36, .18);
+}
+html[data-theme=dark] .brand-mark {
+  padding: 3px;
+  background: rgba(255, 255, 255, .96);
+  box-shadow: 0 3px 10px rgba(0, 10, 24, .28);
+}
+.auth-card-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  color: var(--green);
+  font-family: 'Inter', sans-serif;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: -.4px;
+}
+html[data-theme=dark] .auth-card-brand {
+  color: var(--ink);
+}
+.auth-recovery-brand {
+  margin-bottom: 18px;
+}
+.loading-brand-mark {
+  width: 48px;
+  height: 48px;
+}
+.workspace-topbar-mark {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
+.welcome-message.welcome-brand-message {
+  padding: 13px;
+  border: 1px solid var(--line);
+  background: #fff;
+  box-shadow: 0 12px 28px rgba(0, 31, 63, .14);
+}
+.welcome-message.welcome-brand-message img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.welcome-wordmark {
+  height: 34px;
+  margin-bottom: 12px;
+}
+.settings-app-mark {
+  overflow: hidden;
+  padding: 3px;
+  border: 1px solid var(--line);
+  background: #fff;
+}
+.settings-app-mark img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+@media (min-width: 701px) {
+  .sidebar.sidebar-collapsed .brand-wordmark-expanded {
+    display: none;
+  }
+  .sidebar.sidebar-collapsed .brand-mark-compact {
+    display: grid;
+  }
+}
+@media (max-width: 700px) {
+  .brand-wordmark {
+    height: 29px;
+  }
+  .brand-wordmark-light,
+  html[data-theme=dark] .brand-wordmark {
+    height: 33px;
+    padding: 4px 10px;
+  }
+  .auth-card-brand {
+    margin-bottom: 10px;
+  }
+  .welcome-wordmark {
+    height: 30px;
+    margin-bottom: 10px;
+  }
 }

@@ -8,6 +8,7 @@ import { createClient } from '@supabase/supabase-js'
 import { getApp, getApps, initializeApp } from 'firebase/app'
 import { deleteToken, getMessaging, getToken, isSupported } from 'firebase/messaging'
 import pingrIcon from './assets/pingr-icon.png'
+import pingrWordmark from './assets/pingr-wordmark.png'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -24,6 +25,7 @@ const DEFAULT_NOTIFICATION_PREFERENCES = {
   in_app_enabled: true,
   browser_push_enabled: false,
   sound_enabled: false,
+  message_notifications_enabled: true,
   group_notifications_enabled: true,
   show_preview: true,
   dnd_enabled: false,
@@ -81,6 +83,17 @@ function getAvatarCropLayout(image, zoom, pan, size) {
   }
 }
 
+function getBrowserDeviceName() {
+  const userAgent = window.navigator.userAgent
+  const browser = /Edg\//.test(userAgent) ? 'Edge'
+    : /Firefox\//.test(userAgent) ? 'Firefox'
+      : /Chrome\//.test(userAgent) ? 'Chrome'
+        : /Safari\//.test(userAgent) ? 'Safari'
+          : 'Browser'
+  const platform = window.navigator.userAgentData?.platform || window.navigator.platform || 'device'
+  return `${browser} on ${platform}`.slice(0, 80)
+}
+
 async function addSignedAttachmentUrls(rows, onError) {
   return Promise.all(rows.map(async (message) => {
     if (!message.attachment_url) return message
@@ -128,10 +141,22 @@ function formatDuration(seconds) {
   return `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`
 }
 
-function BrandMark() {
+function getPublicAssetUrl(fileName) {
+  return new URL(fileName, new URL(import.meta.env.BASE_URL, window.location.origin)).toString()
+}
+
+function BrandMark({ className = '' }) {
   return (
-    <span className="brand-mark">
+    <span className={`brand-mark ${className}`.trim()}>
       <img src={pingrIcon} alt="" />
+    </span>
+  )
+}
+
+function BrandWordmark({ light = false, className = '' }) {
+  return (
+    <span className={`brand-wordmark ${light ? 'brand-wordmark-light' : ''} ${className}`.trim()}>
+      <img src={pingrWordmark} alt="Pingr" />
     </span>
   )
 }
@@ -380,7 +405,7 @@ function AuthScreen({ onAuthenticated }) {
   return (
     <main className="auth-page">
       <div className="auth-art">
-        <div className="brand brand-light"><BrandMark />Pingr</div>
+        <div className="brand brand-light"><BrandWordmark light /></div>
         <div className="art-copy">
           <div className="art-bubble bubble-one">The best conversations happen here. <span>✨</span></div>
           <div className="art-bubble bubble-two">Hey! Are we still on for coffee? <span>10:42</span></div>
@@ -393,6 +418,7 @@ function AuthScreen({ onAuthenticated }) {
       </div>
       <section className="auth-panel">
         <div className="auth-card">
+          <div className="auth-card-brand"><BrandMark /><span>Pingr</span></div>
           <span className="eyebrow">{mode === 'register' ? 'GET STARTED' : mode === 'forgot' ? 'ACCOUNT RECOVERY' : 'YOUR PEOPLE ARE HERE'}</span>
           <h2>{heading}</h2>
           <p className="muted">{mode === 'register' ? 'Join Pingr and make room for more meaningful conversations.' : mode === 'forgot' ? 'We’ll send you a link to get back into your account.' : 'Sign in to pick up right where you left off.'}</p>
@@ -442,6 +468,7 @@ function PasswordRecoveryScreen({ onComplete }) {
   }
 
   return <main className="auth-page"><section className="auth-panel"><div className="auth-card">
+    <div className="brand auth-recovery-brand"><BrandWordmark /></div>
     <span className="eyebrow">ACCOUNT RECOVERY</span>
     <h2>{complete ? 'Password updated' : 'Choose a new password'}</h2>
     <p className="muted">{complete ? 'Your account is secure with the new password.' : 'Enter a new password for your account.'}</p>
@@ -530,6 +557,7 @@ function App() {
   const notificationPreferencesRef = useRef(notificationPreferences)
   const notificationIdsRef = useRef(new Set())
   const notificationReadStateRef = useRef(new Map())
+  const notificationRealtimeVersion = useRef(0)
   const audioContextRef = useRef(null)
   const pushTokenRef = useRef('')
   const groupAvatarInputRef = useRef(null)
@@ -629,9 +657,11 @@ function App() {
     setShowSettings(false)
   }
 
-  function applyNotificationReadState(notificationId, readAt) {
+  function applyNotificationReadState(notificationId, readAt, wasUnread = false) {
     const previousReadAt = notificationReadStateRef.current.get(notificationId)
-    if (readAt && !previousReadAt) setUnreadNotificationsCount((count) => Math.max(0, count - 1))
+    if (readAt && (previousReadAt === null || (previousReadAt === undefined && wasUnread))) {
+      setUnreadNotificationsCount((count) => Math.max(0, count - 1))
+    }
     notificationReadStateRef.current.set(notificationId, readAt)
     setNotifications((current) => current.map((item) =>
       item.id === notificationId ? { ...item, read_at: readAt } : item))
@@ -810,7 +840,7 @@ function App() {
         return false
       }
       const { error } = await supabase.functions.invoke('manage-push-subscription', {
-        body: { action: 'register', token },
+        body: { action: 'register', token, device_name: getBrowserDeviceName() },
       })
       if (error) throw error
       pushTokenRef.current = token
@@ -836,7 +866,7 @@ function App() {
       notify(`Could not mark notification as read: ${error.message}`)
       return
     }
-    if (data?.length) applyNotificationReadState(notification.id, readAt)
+    if (data?.length) applyNotificationReadState(notification.id, readAt, true)
   }
 
   async function markAllNotificationsRead() {
@@ -960,6 +990,7 @@ function App() {
 
   const loadWorkspace = useCallback(async () => {
     if (!session?.user) return
+    const notificationVersion = notificationRealtimeVersion.current
     setDatabaseSetupRequired(false)
     const user = session.user
     const profileColumns = 'id,user_id,username,full_name,bio,avatar_url,discoverable,show_online_status,show_last_seen,created_at'
@@ -1065,16 +1096,45 @@ function App() {
     setFriendRequests(requestRows || [])
     setBlockedUsers((blockedRows || []).map((row) => row.blocked_id))
     const loadedNotifications = notificationRows || []
-    notificationIdsRef.current = new Set(loadedNotifications.map((item) => item.id))
-    notificationReadStateRef.current = new Map(loadedNotifications.map((item) => [item.id, item.read_at]))
-    setNotifications(loadedNotifications)
-    setUnreadNotificationsCount(unreadCountResult?.count || 0)
-    setHasOlderNotifications(loadedNotifications.length === NOTIFICATION_PAGE_SIZE)
+    if (notificationVersion === notificationRealtimeVersion.current) {
+      notificationIdsRef.current = new Set(loadedNotifications.map((item) => item.id))
+      notificationReadStateRef.current = new Map(loadedNotifications.map((item) => [item.id, item.read_at]))
+      setNotifications(loadedNotifications)
+      setUnreadNotificationsCount(unreadCountResult?.count || 0)
+      setHasOlderNotifications(loadedNotifications.length === NOTIFICATION_PAGE_SIZE)
+    }
     const loadedPreferences = { ...DEFAULT_NOTIFICATION_PREFERENCES, ...(preferenceRow || {}) }
     notificationPreferencesRef.current = loadedPreferences
     setNotificationPreferences(loadedPreferences)
     setActiveId((current) => current && normalized.some((conversation) => conversation.id === current) ? current : null)
   }, [session, notify])
+
+  const refreshNotifications = useCallback(async () => {
+    if (!session?.user?.id) return
+    const version = notificationRealtimeVersion.current
+    const [{ data, error }, { count, error: countError }] = await Promise.all([
+      supabase.from('notifications').select('*').eq('user_id', session.user.id)
+        .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(NOTIFICATION_PAGE_SIZE),
+      supabase.from('notifications').select('id', { count: 'exact', head: true })
+        .eq('user_id', session.user.id).is('read_at', null),
+    ])
+    if (error) notify(`Could not refresh notifications: ${error.message}`)
+    if (countError) notify(`Could not refresh notification count: ${countError.message}`)
+    if (error || countError || version !== notificationRealtimeVersion.current) return
+    const rows = data || []
+    rows.forEach((item) => {
+      notificationIdsRef.current.add(item.id)
+      notificationReadStateRef.current.set(item.id, item.read_at)
+    })
+    setNotifications((current) => {
+      const byId = new Map(current.map((item) => [item.id, item]))
+      rows.forEach((item) => byId.set(item.id, item))
+      return [...byId.values()].sort((a, b) =>
+        new Date(b.created_at) - new Date(a.created_at) || b.id.localeCompare(a.id))
+    })
+    setUnreadNotificationsCount(count || 0)
+    if (rows.length === NOTIFICATION_PAGE_SIZE) setHasOlderNotifications(true)
+  }, [notify, session?.user?.id])
 
   useEffect(() => { if (session) loadWorkspace() }, [session, loadWorkspace])
 
@@ -1085,6 +1145,34 @@ function App() {
       pushTokenRef.current) return
     void setBrowserPushEnabled(true, true)
   }, [session?.user?.id, notificationPreferencesAvailable, notificationPreferences.browser_push_enabled])
+
+  const loadPushDevices = useCallback(async () => {
+    let token = pushTokenRef.current
+    if (!token && notificationPreferences.browser_push_enabled && firebaseConfigured &&
+      'Notification' in window && Notification.permission === 'granted' && 'serviceWorker' in navigator) {
+      const registration = await navigator.serviceWorker.getRegistration(import.meta.env.BASE_URL)
+      if (registration && await isSupported()) {
+        const app = getApps().length ? getApp() : initializeApp(firebaseConfig)
+        token = await getToken(getMessaging(app), { vapidKey: firebaseVapidKey, serviceWorkerRegistration: registration })
+      }
+    }
+    const { data, error } = await supabase.functions.invoke('manage-push-subscription', {
+      body: { action: 'list', ...(token ? { token } : {}) },
+    })
+    if (error) throw error
+    return data
+  }, [notificationPreferences.browser_push_enabled])
+
+  const removePushDevice = useCallback(async (subscriptionId) => {
+    const { error } = await supabase.functions.invoke('manage-push-subscription', {
+      body: { action: 'remove_device', subscription_id: subscriptionId },
+    })
+    if (error) {
+      notify(`Could not remove this device: ${error.message}`)
+      return false
+    }
+    return true
+  }, [notify])
 
   useEffect(() => {
     if (!session?.user?.id) return
@@ -1147,8 +1235,25 @@ function App() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'friend_requests', filter: `receiver_id=eq.${session.user.id}` }, () => loadWorkspace())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'friend_requests', filter: `sender_id=eq.${session.user.id}` }, () => loadWorkspace())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${session.user.id}` }, (payload) => {
+        notificationRealtimeVersion.current += 1
         if (payload.eventType === 'UPDATE' && payload.new?.id) {
-          if (payload.new.read_at) applyNotificationReadState(payload.new.id, payload.new.read_at)
+          const oldHasReadState = Object.prototype.hasOwnProperty.call(payload.old || {}, 'read_at')
+          const previousReadAt = oldHasReadState
+            ? payload.old.read_at
+            : notificationReadStateRef.current.get(payload.new.id)
+          if (payload.new.read_at && previousReadAt === null) {
+            applyNotificationReadState(payload.new.id, payload.new.read_at, true)
+          } else {
+            notificationReadStateRef.current.set(payload.new.id, payload.new.read_at)
+            if (payload.new.read_at && previousReadAt === undefined) {
+              supabase.from('notifications').select('id', { count: 'exact', head: true })
+                .eq('user_id', session.user.id).is('read_at', null)
+                .then(({ count, error }) => {
+                  if (error) notify(`Could not refresh notification count: ${error.message}`)
+                  else setUnreadNotificationsCount(count || 0)
+                })
+            }
+          }
           setNotifications((current) => current.map((item) =>
             item.id === payload.new.id ? { ...item, ...payload.new } : item))
           return
@@ -1177,10 +1282,13 @@ function App() {
         if (notificationPreferencesRef.current.browser_push_enabled &&
           'Notification' in window && Notification.permission === 'granted' &&
           'serviceWorker' in navigator) {
+          const iconUrl = getPublicAssetUrl('pingr-icon.png')
           navigator.serviceWorker.ready.then((registration) => registration.showNotification(
             payload.new.title || 'Pingr',
             {
               body: getNotificationBody(payload.new, notificationPreferencesRef.current.show_preview),
+              icon: iconUrl,
+              badge: iconUrl,
               silent: true,
               tag: payload.new.id,
               data: { url: getNotificationTargetUrl(payload.new) },
@@ -1198,7 +1306,10 @@ function App() {
       })
     }
     channel.subscribe((status) => {
-        if (status === 'SUBSCRIBED') setConnectionStatus('connected')
+        if (status === 'SUBSCRIBED') {
+          setConnectionStatus('connected')
+          void refreshNotifications()
+        }
         else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') setConnectionStatus('disconnected')
         else setConnectionStatus('connecting')
       })
@@ -1230,7 +1341,7 @@ function App() {
       supabase.from('profiles').update({ is_online: false, last_seen_at: new Date().toISOString() }).eq('id', session.user.id)
         .then(({ error }) => { if (error) notify(error.message) })
     }
-  }, [session, loadWorkspace, notify, playNotificationSound, notificationPreferencesAvailable])
+  }, [session, loadWorkspace, refreshNotifications, notify, playNotificationSound, notificationPreferencesAvailable])
 
   useEffect(() => {
     if (!activeId || !session?.user) { setMessages([]); setHasOlderMessages(false); setMessagesLoading(false); return }
@@ -2144,16 +2255,18 @@ function App() {
     notificationPreferences,
     onSaveNotificationPreferences: saveNotificationPreferences,
     onSetBrowserPushEnabled: setBrowserPushEnabled,
+    onLoadPushDevices: loadPushDevices,
+    onRemovePushDevice: removePushDevice,
     enableNotificationSound,
     conversations,
   }
 
-  if (!supabase) return <div className="setup-screen"><div className="setup-card"><div className="brand"><BrandMark />Pingr</div><h1>Almost there.</h1><p>Set the Supabase project URL and anon key below. For local development, add them to <code>.env</code>; for Cloudflare Pages, add them as build environment variables in the Pages project settings.</p><pre>VITE_SUPABASE_URL=https://…supabase.co{'\n'}VITE_SUPABASE_ANON_KEY=…</pre><p>Vite embeds these values at build time, so rebuild or redeploy after changing them. See <a href="./README.md">README.md</a> for deployment and database setup.</p></div></div>
-  if (initializing) return <div className="loading-screen"><span className="spinner spinner-large" /><span>Getting things ready…</span></div>
+  if (!supabase) return <div className="setup-screen"><div className="setup-card"><div className="brand"><BrandWordmark /></div><h1>Almost there.</h1><p>Set the Supabase project URL and anon key below. For local development, add them to <code>.env</code>; for Cloudflare Pages, add them as build environment variables in the Pages project settings.</p><pre>VITE_SUPABASE_URL=https://…supabase.co{'\n'}VITE_SUPABASE_ANON_KEY=…</pre><p>Vite embeds these values at build time, so rebuild or redeploy after changing them. See <a href="./README.md">README.md</a> for deployment and database setup.</p></div></div>
+  if (initializing) return <div className="loading-screen"><BrandMark className="loading-brand-mark" /><span className="spinner spinner-large" /><span>Getting things ready…</span></div>
   if (passwordRecovery) return <PasswordRecoveryScreen onComplete={() => setPasswordRecovery(false)} />
   if (!session) return <AuthScreen onAuthenticated={setSession} />
   if (databaseSetupRequired) return <div className="setup-screen"><div className="setup-card">
-    <div className="brand"><BrandMark />Pingr</div>
+    <div className="brand"><BrandWordmark /></div>
     <h1>Connect your database.</h1>
     <p>Authentication is working, but Pingr’s database tables are missing from this Supabase project. Messaging and profiles need the schema installed first.</p>
     <ol className="database-setup-steps">
@@ -2305,7 +2418,7 @@ function App() {
     <main className={appClass}>
       <aside className={`sidebar ${showMobileMenu ? 'mobile-menu-open' : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
         <header className="sidebar-header">
-          <div className="brand"><BrandMark /><span className="brand-label">Pingr</span></div>
+          <div className="brand"><BrandMark className="brand-mark-compact" /><BrandWordmark className="brand-wordmark-expanded" /></div>
           <div className="header-actions" ref={notificationPanelRef}>
             <button className="icon-button sidebar-collapsed-search" aria-label="Find teammates" title="Find teammates" onClick={() => { setTab('search'); setUserSearch('') }}><Search size={18} /></button>
             <button className="icon-button" aria-label={`Notifications${unreadNotificationCount ? `, ${unreadNotificationCount} unread` : ''}`} aria-expanded={showNotificationPanel} aria-controls="notification-popover" onClick={() => setShowNotificationPanel((open) => !open)}><Bell size={18} />{unreadNotificationCount > 0 && <span className="notification-count-badge">{unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}</span>}</button>
@@ -2538,12 +2651,14 @@ function App() {
         </> : <div className="welcome-panel">
           <header className="workspace-topbar">
             <button className="icon-button mobile-menu-button" onClick={() => setShowMobileMenu(true)} aria-label="Open workspace menu"><Menu size={19} /></button>
-            <span>Workspace <b>/</b> <strong>Messages</strong></span>
+            <BrandMark className="workspace-topbar-mark" />
+            <span>Pingr <b>/</b> <strong>Messages</strong></span>
             <span className="workspace-secure"><i />Private workspace</span>
           </header>
           <div className="welcome-content">
-            <div className="welcome-illustration"><div className="welcome-ring ring-one" /><div className="welcome-ring ring-two" /><span className="welcome-message"><MessageCircle size={34} /></span><span className="float-dot dot-a">✦</span><span className="float-dot dot-b">✳</span><span className="float-dot dot-c">•</span></div>
+            <div className="welcome-illustration"><div className="welcome-ring ring-one" /><div className="welcome-ring ring-two" /><span className="welcome-message welcome-brand-message"><img src={pingrIcon} alt="Pingr" /></span><span className="float-dot dot-a">✦</span><span className="float-dot dot-b">✳</span><span className="float-dot dot-c">•</span></div>
             <div className="welcome-copy">
+              <BrandWordmark className="welcome-wordmark" />
               <span className="eyebrow">YOUR TEAM, IN SYNC</span>
               <h1>Work moves forward<br />when everyone’s <em>in.</em></h1>
               <p>Bring your team’s conversations together. Start a direct message or create a group to keep work moving.</p>
@@ -2769,7 +2884,7 @@ function GroupAddMembers({ friends, busyId, onAdd }) {
   </section>
 }
 
-function SettingsModal({ profile, email, blockedUsers, conversations, onUnblock, onDeleteAccount, onClose, onSignOut, onSave, theme, setTheme, notify, notificationPreferences, onSaveNotificationPreferences, onSetBrowserPushEnabled, enableNotificationSound, standalone = false }) {
+function SettingsModal({ profile, email, blockedUsers, conversations, onUnblock, onDeleteAccount, onClose, onSignOut, onSave, theme, setTheme, notify, notificationPreferences, onSaveNotificationPreferences, onSetBrowserPushEnabled, onLoadPushDevices, onRemovePushDevice, enableNotificationSound, standalone = false }) {
   const [section, setSection] = useState(() => window.location.hash === '#settings/profile' ? 'profile' : 'privacy')
   const [form, setForm] = useState({
     discoverable: profile?.discoverable ?? true,
@@ -2792,6 +2907,10 @@ function SettingsModal({ profile, email, blockedUsers, conversations, onUnblock,
     ...notificationPreferences,
     muted_conversation_ids: notificationPreferences.muted_conversation_ids || [],
   })
+  const [pushDevices, setPushDevices] = useState([])
+  const [currentPushDeviceId, setCurrentPushDeviceId] = useState('')
+  const [pushDevicesLoading, setPushDevicesLoading] = useState(false)
+  const [removingPushDeviceId, setRemovingPushDeviceId] = useState('')
   const avatarInput = useRef(null)
 
   useEffect(() => {
@@ -2801,6 +2920,23 @@ function SettingsModal({ profile, email, blockedUsers, conversations, onUnblock,
       muted_conversation_ids: notificationPreferences.muted_conversation_ids || [],
     })
   }, [notificationPreferences])
+
+  const refreshPushDevices = useCallback(async () => {
+    setPushDevicesLoading(true)
+    try {
+      const result = await onLoadPushDevices()
+      setPushDevices(result?.devices || [])
+      setCurrentPushDeviceId(result?.current_device_id || '')
+    } catch (error) {
+      notify(`Could not load registered devices: ${error.message}`)
+    } finally {
+      setPushDevicesLoading(false)
+    }
+  }, [notify, onLoadPushDevices])
+
+  useEffect(() => {
+    if (section === 'notifications') void refreshPushDevices()
+  }, [section, refreshPushDevices])
 
   useEffect(() => {
     setProfileForm({
@@ -2901,6 +3037,21 @@ function SettingsModal({ profile, email, blockedUsers, conversations, onUnblock,
     })
   }
 
+  async function removeRegisteredDevice(device) {
+    if (!window.confirm(`Remove ${device.device_name || 'this browser'} from registered notification devices?`)) return
+    setRemovingPushDeviceId(device.id)
+    try {
+      if (await onRemovePushDevice(device.id)) {
+        setPushDevices((current) => current.filter((item) => item.id !== device.id))
+        notify('Device removed from browser notifications.')
+      }
+    } catch (error) {
+      notify(`Could not remove this device: ${error.message}`)
+    } finally {
+      setRemovingPushDeviceId('')
+    }
+  }
+
   const sections = [
     { id: 'profile', title: 'Profile', icon: UserRound },
     { id: 'privacy', title: 'Privacy & visibility', icon: Users },
@@ -2924,7 +3075,7 @@ function SettingsModal({ profile, email, blockedUsers, conversations, onUnblock,
     <div className={`modal-backdrop ${standalone ? 'settings-page-backdrop' : ''}`} onMouseDown={(event) => { if (!standalone && event.target === event.currentTarget) onClose() }}>
     <section className="settings-window">
       <header className="settings-topbar">
-        <div><span className="settings-app-mark"><Settings size={16} /></span><strong>Settings</strong><span className="settings-divider">/</span><span>{headings[section][0]}</span></div>
+        <div><span className="settings-app-mark"><img src={pingrIcon} alt="" /></span><strong>Settings</strong><span className="settings-divider">/</span><span>{headings[section][0]}</span></div>
         <button className="icon-button" onClick={onClose} aria-label={standalone ? 'Back to chat' : 'Close settings'} title={standalone ? 'Back to chat' : 'Close settings'}>{standalone ? <ArrowLeft size={19} /> : <X size={19} />}</button>
       </header>
       <div className="settings-layout">
@@ -2963,16 +3114,30 @@ function SettingsModal({ profile, email, blockedUsers, conversations, onUnblock,
           </form>}
           {section === 'notifications' && <form className="settings-options notification-settings" onSubmit={saveNotificationSettings}>
             <div className="setting-option notification-push-setting">
-              <span><strong>Browser push notifications</strong><small>Receive alerts on this device when Pingr is in the background.</small></span>
-              <button type="button" disabled={!notificationPreferences.browser_push_enabled && 'Notification' in window && Notification.permission === 'denied'} className={notificationPreferences.browser_push_enabled ? 'subtle-button' : 'primary-button'} onClick={() => onSetBrowserPushEnabled(!notificationPreferences.browser_push_enabled)}>
+              <span><strong>Browser push notifications</strong><small>Receive alerts on registered devices when Pingr is in the background.</small></span>
+              <button type="button" disabled={!notificationPreferences.browser_push_enabled && 'Notification' in window && Notification.permission === 'denied'} className={notificationPreferences.browser_push_enabled ? 'subtle-button' : 'primary-button'} onClick={async () => {
+                if (await onSetBrowserPushEnabled(!notificationPreferences.browser_push_enabled)) void refreshPushDevices()
+              }}>
                 {notificationPreferences.browser_push_enabled ? 'Disable' : 'Enable notifications'}
               </button>
             </div>
             {'Notification' in window && Notification.permission === 'denied' && <div className="notification-permission-note" role="status">Notifications are blocked by this browser. Allow them in the site settings before enabling push.</div>}
             <label className="setting-option"><span><strong>In-app notifications</strong><small>Keep activity in your notification history and show the unread badge.</small></span><input type="checkbox" checked={notificationForm.in_app_enabled} onChange={(event) => setNotificationForm({ ...notificationForm, in_app_enabled: event.target.checked })} /></label>
+            <label className="setting-option"><span><strong>Direct message notifications</strong><small>Include new one-to-one messages in notification history and alerts.</small></span><input type="checkbox" checked={notificationForm.message_notifications_enabled} onChange={(event) => setNotificationForm({ ...notificationForm, message_notifications_enabled: event.target.checked })} /></label>
             <label className="setting-option"><span><strong>Message sounds</strong><small>Play a short sound for incoming activity while the app is open.</small></span><input type="checkbox" checked={notificationForm.sound_enabled} onChange={(event) => setNotificationForm({ ...notificationForm, sound_enabled: event.target.checked })} /></label>
             <label className="setting-option"><span><strong>Group notifications</strong><small>Include messages and invitations from group conversations.</small></span><input type="checkbox" checked={notificationForm.group_notifications_enabled} onChange={(event) => setNotificationForm({ ...notificationForm, group_notifications_enabled: event.target.checked })} /></label>
             <label className="setting-option"><span><strong>Show message previews</strong><small>Include message text in alerts and notification history.</small></span><input type="checkbox" checked={notificationForm.show_preview} onChange={(event) => setNotificationForm({ ...notificationForm, show_preview: event.target.checked })} /></label>
+            <section className="registered-push-devices" aria-label="Registered notification devices">
+              <div className="registered-push-devices-heading"><strong>Registered devices</strong><button type="button" className="subtle-button" disabled={pushDevicesLoading} onClick={() => void refreshPushDevices()}>{pushDevicesLoading ? 'Refreshing…' : 'Refresh'}</button></div>
+              {pushDevicesLoading && !pushDevices.length
+                ? <div className="registered-push-devices-empty">Loading devices…</div>
+                : pushDevices.length
+                  ? <div className="blocked-list settings-blocked-list">{pushDevices.map((device) => <div key={device.id}>
+                    <span><strong>{device.device_name || 'Browser device'}</strong><small>{device.id === currentPushDeviceId ? 'This device' : `Last active ${formatNotificationTime(device.updated_at)}`}</small></span>
+                    <button type="button" className="subtle-button" disabled={device.id === currentPushDeviceId || removingPushDeviceId === device.id} title={device.id === currentPushDeviceId ? 'Use the browser push control above to disable this device.' : 'Remove this registered device'} onClick={() => void removeRegisteredDevice(device)}>{device.id === currentPushDeviceId ? 'This device' : removingPushDeviceId === device.id ? 'Removing…' : 'Remove'}</button>
+                  </div>)}</div>
+                  : <div className="registered-push-devices-empty">No browser devices are registered.</div>}
+            </section>
             <div className="notification-dnd-block">
               <label className="setting-option"><span><strong>Do Not Disturb</strong><small>Pause notifications until the selected time, or leave it blank for no end time.</small></span><input type="checkbox" checked={notificationForm.dnd_enabled} onChange={(event) => setNotificationForm({ ...notificationForm, dnd_enabled: event.target.checked })} /></label>
               {notificationForm.dnd_enabled && <label className="settings-field">Resume notifications at<input type="datetime-local" value={localDateTimeValue(notificationForm.dnd_until)} min={localDateTimeValue(new Date().toISOString())} onChange={(event) => setNotificationForm({ ...notificationForm, dnd_until: event.target.value ? new Date(event.target.value).toISOString() : null })} /></label>}
