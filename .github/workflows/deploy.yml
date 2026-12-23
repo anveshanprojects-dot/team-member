@@ -89,6 +89,16 @@ jobs:
               cp "$asset" "src/assets/$asset"
             fi
           done
+          mkdir -p public
+          for asset in firebase-messaging-sw.js favicon.ico apple-touch-icon.png pingr-icon.png robots.txt sitemap.xml; do
+            if [ ! -f "public/$asset" ]; then
+              if [ ! -f "$asset" ]; then
+                echo "Missing $asset; provide it at the project root or in public/."
+                exit 1
+              fi
+              cp "$asset" "public/$asset"
+            fi
+          done
 
       - name: Verify source HTML entry
         working-directory: ${{ steps.app.outputs.directory }}
@@ -130,6 +140,11 @@ jobs:
         run: |
           test -s dist/index.html
           test -s dist/firebase-messaging-sw.js
+          test -s dist/favicon.ico
+          test -s dist/apple-touch-icon.png
+          test -s dist/pingr-icon.png
+          test -s dist/robots.txt
+          test -s dist/sitemap.xml
           references="$(grep -Eo '(src|href)="/team-member/assets/[^"]+"' dist/index.html | cut -d '"' -f 2)"
           test -n "$references" || (echo "No /team-member/ assets found in dist/index.html" && exit 1)
           printf '%s\n' "$references" | grep -q '\.js$' || (echo "No JavaScript bundle referenced by dist/index.html" && exit 1)
