@@ -7,6 +7,7 @@ import {
 import { createClient } from '@supabase/supabase-js'
 import { getApp, getApps, initializeApp } from 'firebase/app'
 import { deleteToken, getMessaging, getToken, isSupported } from 'firebase/messaging'
+import pingrIcon from './assets/pingr-icon.png'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -130,7 +131,7 @@ function formatDuration(seconds) {
 function BrandMark() {
   return (
     <span className="brand-mark">
-      <img src="/pingr-icon.png" alt="" />
+      <img src={pingrIcon} alt="" />
     </span>
   )
 }

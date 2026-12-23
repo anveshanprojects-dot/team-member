@@ -337,7 +337,7 @@ html[data-theme=dark] .mobile-bottom-nav { background: #17231f; border-color: #2
   .chat-area-active { visibility: visible; transform: translateX(0); opacity: 1; }
   .welcome-panel { display: none; }.app-shell:not(.conversation-open) .chat-area { visibility: visible; inset: 0 0 65px; transform: none; opacity: 1; pointer-events: none; }
   .app-shell:not(.conversation-open) .chat-area .mobile-menu-button { position: absolute; z-index: 2; top: 11px; left: 12px; display: grid; pointer-events: auto; }
-  .app-shell:not(.conversation-open) .chat-area::before { content: ''; position: absolute; top: 10px; left: 57px; width: 160px; height: 38px; background: url("/pingr-wordmark.png") center left / contain no-repeat; }
+  .app-shell:not(.conversation-open) .chat-area::before { content: ''; position: absolute; top: 10px; left: 57px; width: 160px; height: 38px; background: url("./assets/pingr-wordmark.png") center left / contain no-repeat; }
   .mobile-bottom-nav { position: absolute; z-index: 8; right: 0; bottom: 0; left: 0; height: 65px; display: grid; grid-template-columns: repeat(4, 1fr); padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid var(--line); background: var(--paper); }
   .mobile-bottom-nav button { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 4px; color: #8b9993; border: 0; background: transparent; font-size: 9px; }
   .mobile-bottom-nav button.mobile-nav-selected { color: var(--green-2); }.mobile-bottom-nav button.mobile-nav-selected svg { stroke-width: 2.5; }
@@ -1031,7 +1031,7 @@ html[data-theme=dark] ::selection { color: #e7eef7; background: #214f79; }
   .public-profile-modal { width: 100%; }
   .app-shell:not(.conversation-open) .chat-area::before {
     width: 210px;
-    background-image: url("/pingr-wordmark.png");
+    background-image: url("./assets/pingr-wordmark.png");
   }
 }
 
