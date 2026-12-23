@@ -93,6 +93,11 @@ jobs:
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_VAPID_KEY: ${{ secrets.VITE_FIREBASE_VAPID_KEY }}
           PAGES_CUSTOM_DOMAIN: 'true'
 
       - name: Configure GitHub Pages
@@ -102,6 +107,7 @@ jobs:
         working-directory: ${{ steps.app.outputs.directory }}
         run: |
           test -s dist/index.html
+          test -s dist/firebase-messaging-sw.js
           references="$(grep -Eo '(src|href)="/assets/[^"]+"' dist/index.html | cut -d '"' -f 2)"
           test -n "$references" || (echo "No root-based assets found in dist/index.html" && exit 1)
           printf '%s\n' "$references" | grep -q '\.js$' || (echo "No JavaScript bundle referenced by dist/index.html" && exit 1)
