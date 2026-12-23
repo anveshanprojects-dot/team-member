@@ -130,7 +130,7 @@ function formatDuration(seconds) {
 function BrandMark() {
   return (
     <span className="brand-mark">
-      <img src="/pingr-logo.png" alt="" />
+      <img src="/pingr-icon.png" alt="" />
     </span>
   )
 }

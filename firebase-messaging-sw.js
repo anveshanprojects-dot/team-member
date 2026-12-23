@@ -1,0 +1,40 @@
+importScripts('https://www.gstatic.com/firebasejs/13.5.1/firebase-app-compat.js')
+importScripts('https://www.gstatic.com/firebasejs/13.5.1/firebase-messaging-compat.js')
+
+const firebaseConfig = Object.fromEntries(new URL(self.location.href).searchParams.entries())
+if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId && firebaseConfig.messagingSenderId) {
+  firebase.initializeApp(firebaseConfig)
+  const messaging = firebase.messaging()
+
+  messaging.onBackgroundMessage((payload) => {
+    const data = payload.data || {}
+    const url = new URL(data.url || '/', self.location.origin)
+    if (url.origin !== self.location.origin) return
+    self.registration.showNotification(data.title || 'Anveshan Chat', {
+      body: data.body || 'You have a new update.',
+      tag: data.notificationId || undefined,
+      data: { url: url.toString() },
+    })
+  })
+}
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  const rawUrl = event.notification.data?.url || '/'
+  let targetUrl
+  try {
+    targetUrl = new URL(rawUrl, self.location.origin)
+  } catch {
+    targetUrl = new URL('/', self.location.origin)
+  }
+  if (targetUrl.origin !== self.location.origin) targetUrl = new URL('/', self.location.origin)
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+    for (const client of windows) {
+      if (new URL(client.url).origin !== self.location.origin) continue
+      await client.navigate(targetUrl.toString())
+      return client.focus()
+    }
+    return self.clients.openWindow(targetUrl.toString())
+  })())
+})
