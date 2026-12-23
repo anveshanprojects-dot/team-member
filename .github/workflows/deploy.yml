@@ -79,6 +79,29 @@ jobs:
           test -f src/App.jsx
           test -f src/main.jsx
           test -f src/styles.css
+          mkdir -p src/assets
+          for asset in pingr-icon.png pingr-wordmark.png; do
+            if [ ! -f "src/assets/$asset" ]; then
+              if [ ! -f "$asset" ]; then
+                echo "Missing $asset; provide it at the project root or in src/assets."
+                exit 1
+              fi
+              cp "$asset" "src/assets/$asset"
+            fi
+          done
+
+      - name: Verify source HTML entry
+        working-directory: ${{ steps.app.outputs.directory }}
+        run: |
+          grep -Fq 'src="/src/main.jsx"' index.html || (
+            echo "Root index.html must reference the Vite source entry /src/main.jsx."
+            echo "Do not copy generated dist/index.html over the source index.html."
+            exit 1
+          )
+          if grep -Eq '(src|href)="/(team-member/)?assets/[^"]+\.(js|css)"' index.html; then
+            echo "Root index.html contains generated asset paths; Vite must generate these from /src/main.jsx."
+            exit 1
+          fi
 
       - name: Install dependencies
         working-directory: ${{ steps.app.outputs.directory }}
