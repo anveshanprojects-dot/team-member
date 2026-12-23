@@ -118,13 +118,21 @@ function getNotificationTargetUrl(notification) {
 
 function getNotificationBody(notification, showPreview) {
   if (!showPreview && ['message', 'group_message'].includes(notification.type)) {
-    return notification.data?.group ? 'Open Anveshan Chat to read your message.' : 'You have a new message.'
+    return notification.data?.group ? 'Open Pingr to read your message.' : 'You have a new message.'
   }
   return notification.body || notification.type
 }
 
 function formatDuration(seconds) {
   return `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`
+}
+
+function BrandMark() {
+  return (
+    <span className="brand-mark">
+      <img src="/pingr-logo.png" alt="" />
+    </span>
+  )
 }
 
 function Avatar({ profile, size = 'normal', online = false, className = '' }) {
@@ -371,7 +379,7 @@ function AuthScreen({ onAuthenticated }) {
   return (
     <main className="auth-page">
       <div className="auth-art">
-        <div className="brand brand-light"><span className="brand-mark"><MessageCircle size={23} /></span>Anveshan Chat</div>
+        <div className="brand brand-light"><BrandMark />Pingr</div>
         <div className="art-copy">
           <div className="art-bubble bubble-one">The best conversations happen here. <span>✨</span></div>
           <div className="art-bubble bubble-two">Hey! Are we still on for coffee? <span>10:42</span></div>
@@ -386,7 +394,7 @@ function AuthScreen({ onAuthenticated }) {
         <div className="auth-card">
           <span className="eyebrow">{mode === 'register' ? 'GET STARTED' : mode === 'forgot' ? 'ACCOUNT RECOVERY' : 'YOUR PEOPLE ARE HERE'}</span>
           <h2>{heading}</h2>
-          <p className="muted">{mode === 'register' ? 'Join Anveshan Chat and make room for more meaningful conversations.' : mode === 'forgot' ? 'We’ll send you a link to get back into your account.' : 'Sign in to pick up right where you left off.'}</p>
+          <p className="muted">{mode === 'register' ? 'Join Pingr and make room for more meaningful conversations.' : mode === 'forgot' ? 'We’ll send you a link to get back into your account.' : 'Sign in to pick up right where you left off.'}</p>
           {error && <div className="alert alert-error">{error}</div>}
           {message && <div className="alert alert-success">{message}</div>}
           <form onSubmit={submit} className="auth-form">
@@ -403,7 +411,7 @@ function AuthScreen({ onAuthenticated }) {
             <span>or</span>
             <button type="button" className="google-signin-button" disabled={busy} onClick={signInWithGoogle}><b>G</b>Continue with Google</button>
           </div>}
-          <p className="auth-switch">{mode === 'forgot' ? 'Remember your password?' : mode === 'register' ? 'Already have an account?' : 'New to Anveshan Chat?'} <button className="text-button" onClick={() => { setMode(mode === 'register' || mode === 'forgot' ? 'login' : 'register'); setError(''); setMessage('') }}>{mode === 'register' || mode === 'forgot' ? 'Sign in' : 'Create an account'}</button></p>
+          <p className="auth-switch">{mode === 'forgot' ? 'Remember your password?' : mode === 'register' ? 'Already have an account?' : 'New to Pingr?'} <button className="text-button" onClick={() => { setMode(mode === 'register' || mode === 'forgot' ? 'login' : 'register'); setError(''); setMessage('') }}>{mode === 'register' || mode === 'forgot' ? 'Sign in' : 'Create an account'}</button></p>
           {mode !== 'register' && mode !== 'forgot' && <div className="auth-security"><Info size={14} /> Your chats are private and secured with Supabase Auth.</div>}
         </div>
       </section>
@@ -438,7 +446,7 @@ function PasswordRecoveryScreen({ onComplete }) {
     <p className="muted">{complete ? 'Your account is secure with the new password.' : 'Enter a new password for your account.'}</p>
     {error && <div className="alert alert-error" role="alert">{error}</div>}
     {complete
-      ? <button className="primary-button auth-submit" onClick={onComplete}>Continue to Anveshan Chat <ArrowUpRight size={17} /></button>
+      ? <button className="primary-button auth-submit" onClick={onComplete}>Continue to Pingr <ArrowUpRight size={17} /></button>
       : <form onSubmit={submit} className="auth-form">
         <label>New password<input required type="password" autoComplete="new-password" minLength="8" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
         <label>Confirm new password<input required type="password" autoComplete="new-password" minLength="8" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} /></label>
@@ -595,7 +603,7 @@ function App() {
     settingsUrl.hash = 'settings'
     const settingsTab = window.open(settingsUrl.toString(), '_blank')
     if (!settingsTab) {
-      notify('Your browser blocked the Settings tab. Allow pop-ups for Anveshan Chat and try again.')
+      notify('Your browser blocked the Settings tab. Allow pop-ups for Pingr and try again.')
       return
     }
     settingsTab.opener = null
@@ -1169,7 +1177,7 @@ function App() {
           'Notification' in window && Notification.permission === 'granted' &&
           'serviceWorker' in navigator) {
           navigator.serviceWorker.ready.then((registration) => registration.showNotification(
-            payload.new.title || 'Anveshan Chat',
+            payload.new.title || 'Pingr',
             {
               body: getNotificationBody(payload.new, notificationPreferencesRef.current.show_preview),
               silent: true,
@@ -2139,14 +2147,14 @@ function App() {
     conversations,
   }
 
-  if (!supabase) return <div className="setup-screen"><div className="setup-card"><div className="brand"><span className="brand-mark"><MessageCircle size={23} /></span>Anveshan Chat</div><h1>Almost there.</h1><p>Set the Supabase project URL and anon key below. For local development, add them to <code>.env</code>; for Cloudflare Pages, add them as build environment variables in the Pages project settings.</p><pre>VITE_SUPABASE_URL=https://…supabase.co{'\n'}VITE_SUPABASE_ANON_KEY=…</pre><p>Vite embeds these values at build time, so rebuild or redeploy after changing them. See <a href="./README.md">README.md</a> for deployment and database setup.</p></div></div>
+  if (!supabase) return <div className="setup-screen"><div className="setup-card"><div className="brand"><BrandMark />Pingr</div><h1>Almost there.</h1><p>Set the Supabase project URL and anon key below. For local development, add them to <code>.env</code>; for Cloudflare Pages, add them as build environment variables in the Pages project settings.</p><pre>VITE_SUPABASE_URL=https://…supabase.co{'\n'}VITE_SUPABASE_ANON_KEY=…</pre><p>Vite embeds these values at build time, so rebuild or redeploy after changing them. See <a href="./README.md">README.md</a> for deployment and database setup.</p></div></div>
   if (initializing) return <div className="loading-screen"><span className="spinner spinner-large" /><span>Getting things ready…</span></div>
   if (passwordRecovery) return <PasswordRecoveryScreen onComplete={() => setPasswordRecovery(false)} />
   if (!session) return <AuthScreen onAuthenticated={setSession} />
   if (databaseSetupRequired) return <div className="setup-screen"><div className="setup-card">
-    <div className="brand"><span className="brand-mark"><MessageCircle size={23} /></span>Anveshan Chat</div>
+    <div className="brand"><BrandMark />Pingr</div>
     <h1>Connect your database.</h1>
-    <p>Authentication is working, but Anveshan Chat’s database tables are missing from this Supabase project. Messaging and profiles need the schema installed first.</p>
+    <p>Authentication is working, but Pingr’s database tables are missing from this Supabase project. Messaging and profiles need the schema installed first.</p>
     <ol className="database-setup-steps">
       <li>Open your Supabase project and go to <strong>SQL Editor</strong>.</li>
       <li>Open <code>supabase/schema.sql</code> in this project, copy its contents, and run them in SQL Editor.</li>
@@ -2296,7 +2304,7 @@ function App() {
     <main className={appClass}>
       <aside className={`sidebar ${showMobileMenu ? 'mobile-menu-open' : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
         <header className="sidebar-header">
-          <div className="brand"><span className="brand-mark"><MessageCircle size={21} /></span><span className="brand-label">Anveshan Chat</span></div>
+          <div className="brand"><BrandMark /><span className="brand-label">Pingr</span></div>
           <div className="header-actions" ref={notificationPanelRef}>
             <button className="icon-button sidebar-collapsed-search" aria-label="Find teammates" title="Find teammates" onClick={() => { setTab('search'); setUserSearch('') }}><Search size={18} /></button>
             <button className="icon-button" aria-label={`Notifications${unreadNotificationCount ? `, ${unreadNotificationCount} unread` : ''}`} aria-expanded={showNotificationPanel} aria-controls="notification-popover" onClick={() => setShowNotificationPanel((open) => !open)}><Bell size={18} />{unreadNotificationCount > 0 && <span className="notification-count-badge">{unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}</span>}</button>
@@ -2307,7 +2315,7 @@ function App() {
                 : notifications.length
                   ? <div className="notification-popover-list">{notifications.slice(0, 5).map((notification) => <div className={`notification-popover-row ${notification.read_at ? '' : 'activity-row-unread'}`} key={notification.id}>
                     <button className="notification-popover-item" onClick={() => { setShowNotificationPanel(false); void openNotification(notification) }}>
-                      <strong>{notification.title || 'Anveshan Chat update'}</strong>
+                      <strong>{notification.title || 'Pingr update'}</strong>
                       <small>{getNotificationBody(notification, notificationPreferences.show_preview)}</small>
                       <time dateTime={notification.created_at}>{formatNotificationTime(notification.created_at)}</time>
                     </button>
@@ -2373,7 +2381,7 @@ function App() {
               <h3 className="people-section-heading">Friend requests</h3>
               {friendRequests.filter((request) => request.status === 'pending' && request.receiver_id === session.user.id).map((request) => <div className="people-request-row" key={request.id}>
                 <Avatar profile={request.sender} />
-                <span className="contact-copy"><strong>{request.sender?.full_name || 'Anveshan user'}</strong><small>@{request.sender?.username || 'unknown'}</small></span>
+                <span className="contact-copy"><strong>{request.sender?.full_name || 'Pingr user'}</strong><small>@{request.sender?.username || 'unknown'}</small></span>
                 <div className="people-request-actions">
                   <button className="primary-button" disabled={Boolean(friendRequestBusy)} onClick={() => respondFriendRequest(request, true)}>{friendRequestBusy === request.id ? '…' : 'Accept'}</button>
                   <button className="subtle-button" disabled={Boolean(friendRequestBusy)} onClick={() => respondFriendRequest(request, false)}>Reject</button>
@@ -2384,7 +2392,7 @@ function App() {
               <h3 className="people-section-heading">Sent requests</h3>
               {friendRequests.filter((request) => request.status === 'pending' && request.sender_id === session.user.id).map((request) => <div className="people-request-row" key={request.id}>
                 <Avatar profile={request.receiver} />
-                <span className="contact-copy"><strong>{request.receiver?.full_name || 'Anveshan user'}</strong><small>@{request.receiver?.username || 'unknown'} · Waiting for a response</small></span>
+                <span className="contact-copy"><strong>{request.receiver?.full_name || 'Pingr user'}</strong><small>@{request.receiver?.username || 'unknown'} · Waiting for a response</small></span>
               </div>)}
             </section>}
             <section className="people-contact-section">
@@ -2392,10 +2400,10 @@ function App() {
               {friends.length ? friends.map((person) => <div className="contact-row" key={person.id}>
                 <button className="contact-open" onClick={() => openDirect(person)}><Avatar profile={person} online={person.is_online} /><span className="contact-copy"><strong>{person.full_name}</strong><small>@{person.username}</small></span><MessageCircle size={17} /></button>
                 <button className="contact-remove" aria-label={`Unfriend ${person.full_name}`} title={`Unfriend ${person.full_name}`} onClick={() => removeFriend(person)}><X size={14} /><span>Unfriend</span></button>
-              </div>) : <div className="empty-sidebar"><div className="empty-icon"><Users size={20} /></div><strong>Your circle starts here</strong><span>Find people by username or Anveshan ID.</span><button className="text-button" onClick={() => setTab('search')}>Find someone <ArrowUpRight size={14} /></button></div>}
+              </div>) : <div className="empty-sidebar"><div className="empty-icon"><Users size={20} /></div><strong>Your circle starts here</strong><span>Find people by username or Pingr ID.</span><button className="text-button" onClick={() => setTab('search')}>Find someone <ArrowUpRight size={14} /></button></div>}
             </section>
           </>}
-          {tab === 'search' && <><form className="people-search" onSubmit={searchUsers}><Search size={17} /><input autoFocus value={userSearch} onChange={(event) => setUserSearch(event.target.value)} placeholder="Username or Anveshan ID" /><button className="primary-button search-submit" disabled={searching}>{searching ? 'Searching…' : 'Search'}</button></form>{searchResults.map((person) => {
+          {tab === 'search' && <><form className="people-search" onSubmit={searchUsers}><Search size={17} /><input autoFocus value={userSearch} onChange={(event) => setUserSearch(event.target.value)} placeholder="Username or Pingr ID" /><button className="primary-button search-submit" disabled={searching}>{searching ? 'Searching…' : 'Search'}</button></form>{searchResults.map((person) => {
             const isFriend = friends.some((friend) => friend.id === person.id)
             const request = friendRequests.find((item) =>
               (item.sender_id === session.user.id && item.receiver_id === person.id) ||
@@ -2420,14 +2428,14 @@ function App() {
                 <button className="primary-button result-message" onClick={() => openDirect(person)}>Message</button>
               </div>
             </div>
-          })}{!searching && userSearch && !searchResults.length && <div className="empty-sidebar"><strong>No one found</strong><span>Check the spelling or try their exact username or ID.</span></div>}<div className="search-hint"><Info size={14} />Search exact usernames or unique Anveshan IDs.</div></>}
+          })}{!searching && userSearch && !searchResults.length && <div className="empty-sidebar"><strong>No one found</strong><span>Check the spelling or try their exact username or ID.</span></div>}<div className="search-hint"><Info size={14} />Search exact usernames or unique Pingr IDs.</div></>}
           {tab === 'notifications' && (!notificationPreferences.in_app_enabled
             ? <div className="empty-sidebar"><div className="empty-icon"><Bell size={20} /></div><strong>In-app notifications are off</strong><span>Turn them on in Settings to see activity here.</span></div>
             : notifications.length
               ? <>{notifications.map((notification) => <div className={`activity-row ${notification.read_at ? '' : 'activity-row-unread'}`} key={notification.id}>
                 <span className="activity-icon"><Bell size={15} /></span>
-                <button className="activity-open" onClick={() => openNotification(notification)} aria-label={`${notification.read_at ? '' : 'Unread: '}${notification.title || 'Anveshan Chat update'}. ${getNotificationBody(notification, notificationPreferences.show_preview)}. Open`}>
-                  <strong>{notification.title || 'Anveshan Chat update'}</strong>
+                <button className="activity-open" onClick={() => openNotification(notification)} aria-label={`${notification.read_at ? '' : 'Unread: '}${notification.title || 'Pingr update'}. ${getNotificationBody(notification, notificationPreferences.show_preview)}. Open`}>
+                  <strong>{notification.title || 'Pingr update'}</strong>
                   <small>{getNotificationBody(notification, notificationPreferences.show_preview)}</small>
                   <time dateTime={notification.created_at}>{formatNotificationTime(notification.created_at)}</time>
                 </button>
@@ -2438,7 +2446,7 @@ function App() {
         </div>
         <footer className="sidebar-footer">
           <div className={`footer-status connection-${connectionStatus}`} role="status" aria-live="polite"><i />{connectionStatus === 'connected' ? 'Connected' : connectionStatus === 'disconnected' ? 'Reconnecting…' : 'Connecting…'}</div>
-          <button className="footer-help" onClick={() => notify('Tip: search for a username or Anveshan ID to find friends.')}><CircleHelp size={15} /> Help & tips</button>
+          <button className="footer-help" onClick={() => notify('Tip: search for a username or Pingr ID to find friends.')}><CircleHelp size={15} /> Help & tips</button>
         </footer>
       </aside>
 
@@ -2562,7 +2570,7 @@ function App() {
             <button type="button" className="subtle-button group-photo-button" disabled={groupAvatarBusy} onClick={() => groupAvatarInputRef.current?.click()}><ImagePlus size={14} />{groupAvatarBusy ? 'Updating photo…' : activeConversation.avatar_url ? 'Change group photo' : 'Add group photo'}</button>
           </>}
           {!activeConversation.is_group && activeMember?.user_id && <>
-            <small>Anveshan ID · {activeMember.user_id}</small>
+            <small>Pingr ID · {activeMember.user_id}</small>
             <small>{activeMember.is_online ? 'Online now' : activeStatus?.last_seen_at ? `Last seen ${formatTime(activeStatus.last_seen_at)}` : 'Offline'}</small>
           </>}
         </div>
@@ -2904,8 +2912,8 @@ function SettingsModal({ profile, email, blockedUsers, conversations, onUnblock,
   const headings = {
     profile: ['Profile', 'Update your name, username, photo, and bio.'],
     privacy: ['Privacy & visibility', 'Control what other people can see.'],
-    notifications: ['Notifications', 'Choose how Anveshan Chat keeps you in the loop.'],
-    appearance: ['Appearance', 'Personalize how Anveshan Chat looks on this device.'],
+    notifications: ['Notifications', 'Choose how Pingr keeps you in the loop.'],
+    appearance: ['Appearance', 'Personalize how Pingr looks on this device.'],
     security: ['Security', 'Manage your password and sign-in security.'],
     blocked: ['Blocked people', 'Review the accounts you have blocked.'],
     account: ['Account', 'Account details and sign-in actions.'],
@@ -2947,14 +2955,14 @@ function SettingsModal({ profile, email, blockedUsers, conversations, onUnblock,
             </form>
           </div>}
           {section === 'privacy' && <form className="settings-options" onSubmit={savePrivacy}>
-            <label className="setting-option"><span><strong>Profile discoverability</strong><small>Allow people to find you by username or Anveshan ID.</small></span><input type="checkbox" checked={form.discoverable} onChange={(event) => setForm({ ...form, discoverable: event.target.checked })} /></label>
+            <label className="setting-option"><span><strong>Profile discoverability</strong><small>Allow people to find you by username or Pingr ID.</small></span><input type="checkbox" checked={form.discoverable} onChange={(event) => setForm({ ...form, discoverable: event.target.checked })} /></label>
             <label className="setting-option"><span><strong>Online status</strong><small>Show your teammates when you’re currently online.</small></span><input type="checkbox" checked={form.show_online_status} onChange={(event) => setForm({ ...form, show_online_status: event.target.checked })} /></label>
             <label className="setting-option"><span><strong>Last seen</strong><small>Show when you were last active to other people.</small></span><input type="checkbox" checked={form.show_last_seen} onChange={(event) => setForm({ ...form, show_last_seen: event.target.checked })} /></label>
             <div className="settings-save-row"><button className="primary-button" disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button></div>
           </form>}
           {section === 'notifications' && <form className="settings-options notification-settings" onSubmit={saveNotificationSettings}>
             <div className="setting-option notification-push-setting">
-              <span><strong>Browser push notifications</strong><small>Receive alerts on this device when Anveshan Chat is in the background.</small></span>
+              <span><strong>Browser push notifications</strong><small>Receive alerts on this device when Pingr is in the background.</small></span>
               <button type="button" disabled={!notificationPreferences.browser_push_enabled && 'Notification' in window && Notification.permission === 'denied'} className={notificationPreferences.browser_push_enabled ? 'subtle-button' : 'primary-button'} onClick={() => onSetBrowserPushEnabled(!notificationPreferences.browser_push_enabled)}>
                 {notificationPreferences.browser_push_enabled ? 'Disable' : 'Enable notifications'}
               </button>
@@ -2992,8 +3000,8 @@ function SettingsModal({ profile, email, blockedUsers, conversations, onUnblock,
           {section === 'blocked' && <div className="settings-options">{blockedUsers.length ? <div className="blocked-list settings-blocked-list">{blockedUsers.map((userId) => <div key={userId}><span><strong>{userId}</strong><small>Blocked account</small></span><button type="button" className="subtle-button" onClick={() => onUnblock(userId)}>Unblock</button></div>)}</div> : <div className="settings-empty"><span><Users size={20} /></span><strong>No blocked accounts</strong><small>People you block will appear here.</small></div>}</div>}
           {section === 'account' && <div className="settings-options">
             <div className="account-summary"><Avatar profile={profile} /><span><strong>{profile?.full_name}</strong><small>{email}</small></span></div>
-            <div className="settings-info-card"><Info size={17} /><span>Your Anveshan ID: <strong>{profile?.user_id}</strong></span></div>
-            <button type="button" className="subtle-button account-signout" onClick={onSignOut}><LogOut size={15} />Sign out of Anveshan Chat</button>
+            <div className="settings-info-card"><Info size={17} /><span>Your Pingr ID: <strong>{profile?.user_id}</strong></span></div>
+            <button type="button" className="subtle-button account-signout" onClick={onSignOut}><LogOut size={15} />Sign out of Pingr</button>
             <div className="account-danger-zone"><strong>Delete account</strong><p>Permanently delete your account, profile, and chat history.</p><button type="button" className="subtle-button danger-action" onClick={onDeleteAccount}>Delete my account</button></div>
           </div>}
         </div>

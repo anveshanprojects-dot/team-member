@@ -30,6 +30,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 .sidebar-header { height: 68px; display: flex; align-items: center; justify-content: space-between; padding: 0 21px; }
 .brand { display: flex; align-items: center; gap: 9px; color: var(--green); font: 800 21px Inter, sans-serif; letter-spacing: -1px; }
 .brand-mark { width: 31px; height: 31px; display: grid; place-items: center; color: white; border-radius: 11px 11px 11px 4px; background: var(--green); }
+.brand-mark { overflow: hidden; background: transparent; box-shadow: none; }
+.brand-mark img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .header-actions { display: flex; gap: 5px; }
 .icon-button { position: relative; display: inline-grid; place-items: center; width: 35px; height: 35px; padding: 0; color: #71807d; background: transparent; border: 0; border-radius: 10px; transition: background .16s, color .16s; }
 .icon-button:hover { color: var(--green); background: var(--soft); }
@@ -335,7 +337,7 @@ html[data-theme=dark] .mobile-bottom-nav { background: #17231f; border-color: #2
   .chat-area-active { visibility: visible; transform: translateX(0); opacity: 1; }
   .welcome-panel { display: none; }.app-shell:not(.conversation-open) .chat-area { visibility: visible; inset: 0 0 65px; transform: none; opacity: 1; pointer-events: none; }
   .app-shell:not(.conversation-open) .chat-area .mobile-menu-button { position: absolute; z-index: 2; top: 11px; left: 12px; display: grid; pointer-events: auto; }
-  .app-shell:not(.conversation-open) .chat-area::before { content: ''; position: absolute; top: 0; left: 57px; width: 160px; height: 58px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='38'%3E%3Crect width='31' height='31' rx='11' fill='%23001f3f'/%3E%3Cpath d='M9 10a7 7 0 0 1 14 0v5a7 7 0 0 1-7 7h-3l-5 3 1-5a7 7 0 0 1 0-3z' fill='white'/%3E%3Ctext x='39' y='23' font-family='Arial' font-size='15' font-weight='700' fill='%23001f3f'%3EAnveshan%20Chat%3C/text%3E%3C/svg%3E") center left / 160px auto no-repeat; }
+  .app-shell:not(.conversation-open) .chat-area::before { content: ''; position: absolute; top: 10px; left: 57px; width: 160px; height: 38px; background: url("/pingr-logo.png") center left / contain no-repeat; }
   .mobile-bottom-nav { position: absolute; z-index: 8; right: 0; bottom: 0; left: 0; height: 65px; display: grid; grid-template-columns: repeat(4, 1fr); padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid var(--line); background: var(--paper); }
   .mobile-bottom-nav button { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 4px; color: #8b9993; border: 0; background: transparent; font-size: 9px; }
   .mobile-bottom-nav button.mobile-nav-selected { color: var(--green-2); }.mobile-bottom-nav button.mobile-nav-selected svg { stroke-width: 2.5; }
@@ -947,7 +949,7 @@ html[data-theme=dark] .message-skeleton-own span { background: #174536; }
 
 html[data-theme=dark] .mobile-bottom-nav button.mobile-nav-selected { color: #b6e4c8; background: #234136; }
 
-/* Anveshan Chat brand system */
+/* Pingr brand system */
 body { background: var(--canvas); }
 button:focus-visible, input:focus-visible, textarea:focus-visible { outline-color: rgba(0, 132, 255, .32); }
 .brand, .avatar, .chat-empty strong, .welcome-panel h1, .modal-header h2, .art-copy h1, .auth-card h2, .setup-card h1, .profile-identity h3, .settings-section-heading h2, .workspace-mark { font-family: 'Inter', sans-serif; }
@@ -1029,7 +1031,7 @@ html[data-theme=dark] ::selection { color: #e7eef7; background: #214f79; }
   .public-profile-modal { width: 100%; }
   .app-shell:not(.conversation-open) .chat-area::before {
     width: 210px;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='210' height='38'%3E%3Crect width='31' height='31' rx='8' fill='%23001f3f'/%3E%3Cpath d='M9 10a7 7 0 0 1 14 0v5a7 7 0 0 1-7 7h-3l-5 3 1-5a7 7 0 0 1 0-3z' fill='white'/%3E%3Ctext x='39' y='22' font-family='Arial' font-size='15' font-weight='700' fill='%23001f3f'%3EAnveshan%20Chat%3C/text%3E%3C/svg%3E");
+    background-image: url("/pingr-logo.png");
     background-size: 200px 38px;
   }
 }
