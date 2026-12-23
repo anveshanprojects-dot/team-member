@@ -131,6 +131,7 @@ jobs:
           VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
           VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
           VITE_FIREBASE_VAPID_KEY: ${{ secrets.VITE_FIREBASE_VAPID_KEY }}
+          PAGES_CUSTOM_DOMAIN: 'true'
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
@@ -145,13 +146,13 @@ jobs:
           test -s dist/pingr-icon.png
           test -s dist/robots.txt
           test -s dist/sitemap.xml
-          references="$(grep -Eo '(src|href)="/team-member/assets/[^"]+"' dist/index.html | cut -d '"' -f 2)"
-          test -n "$references" || (echo "No /team-member/ assets found in dist/index.html" && exit 1)
+          references="$(grep -Eo '(src|href)="/[^"]*assets/[^"]+"' dist/index.html | cut -d '"' -f 2)"
+          test -n "$references" || (echo "No generated assets found in dist/index.html" && exit 1)
           printf '%s\n' "$references" | grep -q '\.js$' || (echo "No JavaScript bundle referenced by dist/index.html" && exit 1)
           printf '%s\n' "$references" | grep -q '\.css$' || (echo "No stylesheet referenced by dist/index.html" && exit 1)
           while IFS= read -r asset; do
-            relative_asset="${asset#/team-member/}"
-            test -s "dist/${relative_asset}" || (echo "Missing referenced asset: dist/${relative_asset}" && exit 1)
+            filename="${asset##*/assets/}"
+            test -s "dist/assets/${filename}" || (echo "Missing referenced asset: dist/assets/${filename}" && exit 1)
           done <<< "$references"
 
       - name: Upload site artifact
@@ -168,4 +169,3 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
