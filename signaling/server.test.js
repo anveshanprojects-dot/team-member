@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import { createCallServer, createTurnCredentials, isUuid, normalizeDeclineReason, normalizeSupabaseConfig, validateSignalPayload } from './server.js'
 import { createSafetyCode } from '../src/calling/safetyCode.js'
 
@@ -81,5 +82,49 @@ test('exposes health and protects ICE configuration from unauthenticated callers
   assert.deepEqual(await health.json(), { ok: true })
   const iceConfig = await fetch(`${root}/ice-config`)
   assert.equal(iceConfig.status, 401)
+})
+
+test('authenticates ICE configuration with the server Supabase client', async (context) => {
+  let authRequests = 0
+  const authServer = createServer((request, response) => {
+    if (request.url !== '/auth/v1/user') {
+      response.writeHead(404).end()
+      return
+    }
+    authRequests += 1
+    response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+      id: userId,
+      aud: 'authenticated',
+      role: 'authenticated',
+      email: 'caller@example.com',
+      app_metadata: { provider: 'email', providers: ['email'] },
+      user_metadata: {},
+      created_at: '2026-01-01T00:00:00Z',
+    }))
+  })
+  await new Promise((resolve) => authServer.listen(0, '127.0.0.1', resolve))
+  const authAddress = authServer.address()
+  const { httpServer, io } = createCallServer({
+    env: {
+      NODE_ENV: 'development',
+      SUPABASE_URL: `http://127.0.0.1:${authAddress.port}`,
+      SUPABASE_SERVICE_ROLE_KEY: 'server-only-key',
+    },
+  })
+  await new Promise((resolve) => httpServer.listen(0, '127.0.0.1', resolve))
+  context.after(async () => {
+    await new Promise((resolve) => io.close(resolve))
+    await new Promise((resolve) => authServer.close(resolve))
+  })
+
+  const address = httpServer.address()
+  const response = await fetch(`http://127.0.0.1:${address.port}/ice-config`, {
+    headers: { Authorization: 'Bearer test-access-token' },
+  })
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), {
+    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+  })
+  assert.equal(authRequests, 1)
 })
 
