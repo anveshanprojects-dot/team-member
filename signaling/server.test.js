@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createCallServer, createTurnCredentials, isUuid, normalizeDeclineReason, validateSignalPayload } from './server.js'
+import { createCallServer, createTurnCredentials, isUuid, normalizeDeclineReason, normalizeSupabaseConfig, validateSignalPayload } from './server.js'
 import { createSafetyCode } from '../src/calling/safetyCode.js'
 
 const userId = 'c8c0f375-2faf-4c80-aeb3-9ebaa8c888a8'
@@ -17,6 +17,18 @@ test('preserves the busy status when an incoming call is declined automatically'
   assert.equal(normalizeDeclineReason('media-error'), 'unavailable')
   assert.equal(normalizeDeclineReason('declined'), 'declined')
   assert.equal(normalizeDeclineReason('unexpected'), 'declined')
+})
+
+test('trims whitespace from Supabase server configuration values', () => {
+  assert.deepEqual(normalizeSupabaseConfig({
+    SUPABASE_URL: ' https://project.supabase.co\n',
+    SUPABASE_ANON_KEY: '\npublic-key ',
+    SUPABASE_SERVICE_ROLE_KEY: ' service-key\n',
+  }), {
+    url: 'https://project.supabase.co',
+    anonKey: 'public-key',
+    serviceRoleKey: 'service-key',
+  })
 })
 
 test('creates an expiring coturn credential bound to the authenticated user', () => {
