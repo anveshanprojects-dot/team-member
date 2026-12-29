@@ -28,6 +28,17 @@ export function normalizeSupabaseConfig(env) {
   }
 }
 
+export function sanitizeAuthErrorMessage(message) {
+  if (typeof message !== 'string') return 'unknown error'
+  return message
+    .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/\b[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/g, '[redacted JWT]')
+    .replace(/\b(?:sb_secret|sb_publishable)_[A-Za-z0-9_-]+\b/g, '[redacted Supabase key]')
+    .replace(/[A-Za-z0-9._~+/-]{40,}/g, '[redacted value]')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .slice(0, 200) || 'unknown error'
+}
+
 export function createTurnCredentials(userId, sharedSecret, ttlSeconds = 10800, now = Date.now()) {
   if (!isUuid(userId) || typeof sharedSecret !== 'string' || sharedSecret.length < 32) {
     throw new Error('A valid user ID and a TURN shared secret of at least 32 characters are required.')
@@ -156,7 +167,7 @@ export function createCallServer({ env = process.env } = {}) {
       if (result.error) throw result.error
       data = result.data
     } catch (error) {
-      console.error(`Could not validate ICE-config request: ${error.message}`)
+      console.error(`Could not validate ICE-config request: ${sanitizeAuthErrorMessage(error.message)}`)
       response.writeHead(503).end('Authentication service unavailable')
       return
     }
@@ -209,7 +220,8 @@ export function createCallServer({ env = process.env } = {}) {
       const { data, error } = await adminClient.auth.getUser(token)
       if (error) {
         const code = typeof error.code === 'string' ? error.code : 'unknown'
-        console.error(`Signaling session validation failed with status ${error.status || 'unknown'} and code ${code}.`)
+        const detail = sanitizeAuthErrorMessage(error.message)
+        console.error(`Signaling session validation failed with status ${error.status || 'unknown'}, code ${code}: ${detail}`)
         return null
       }
       return !data.user?.id ? null : data.user
