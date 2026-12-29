@@ -152,7 +152,7 @@ export function createCallServer({ env = process.env } = {}) {
     }
     let data
     try {
-      const result = await authClient.auth.getUser(token)
+      const result = await adminClient.auth.getUser(token)
       if (result.error) throw result.error
       data = result.data
     } catch (error) {
