@@ -33,7 +33,7 @@ A responsive real-time messaging application built with React, Vite, Supabase Au
 
 ## Requirements
 
-- Node.js 20 or newer
+- Node.js 22 or newer
 - A Supabase project
 
 ## Setup
@@ -117,7 +117,7 @@ Run `npm run build` to generate the static site in `dist/`. Deploy `dist/` to an
 
 Calling adds a separate Node.js signaling service; the existing static-site workflow and Supabase schema/authentication remain unchanged. The service uses authenticated Supabase sessions, authorizes calls only between accepted contacts who have not blocked one another, and keeps call state and temporary SDP/ICE signaling in memory only. Do not add a calling migration or a second database.
 
-1. Deploy [`signaling/`](./signaling/) to a Node.js 20+ host that supports long-lived WebSocket connections. GitHub Pages and other static hosts cannot run this server. Install and start it from that directory with `npm ci`, `npm test`, and `npm start`.
+1. Deploy [`signaling/`](./signaling/) to a Node.js 22+ host that supports long-lived WebSocket connections. GitHub Pages and other static hosts cannot run this server. The included [`render.yaml`](./render.yaml) is a Render Blueprint; connect the repository in Render, choose **New → Blueprint**, and supply the prompted environment secrets in Render's dashboard. The blueprint uses a paid always-on service plan; check the current price before creating it. Alternatively, configure the same root directory and commands manually on another Node host. Install and start locally from `signaling/` with `npm ci`, `npm test`, and `npm start`.
 2. Set the signaling service's environment variables in the host's secret/configuration manager. Copy [`signaling/.env.example`](./signaling/.env.example) as a checklist. `SUPABASE_URL` and `SUPABASE_ANON_KEY` identify the existing project; `SUPABASE_SERVICE_ROLE_KEY` is required **only on the server** so call authorization can check both users' friendship and block rows. Never put the service-role key in the frontend, Git, client environment variables, logs, or this repository. Restrict `WEB_ORIGINS` to the exact HTTPS website origin(s).
 3. Configure HTTPS and WSS at the Node host or reverse proxy, and forward `X-Forwarded-Proto: https` to the service. Assign a hostname such as `calls.shishirgtm.com.np`, set that URL as `VITE_CALL_SIGNALING_URL` in the website host's **build-time** environment, and redeploy the static site. For GitHub Pages, add the URL as the repository Actions variable `VITE_CALL_SIGNALING_URL`; calls stay disabled when it is absent. `VITE_CALL_RINGTONE_URL` is an optional browser-accessible audio URL; otherwise the app generates a short ringtone.
 4. STUN is configured by default. For networks that block direct connectivity, configure a coturn-compatible TURN service and set `TURN_URL`, optional `TURN_URL_TLS`, `TURN_SHARED_SECRET`, and `TURN_TTL_SECONDS` on the signaling host. The server creates short-lived per-user TURN credentials using coturn's REST shared-secret mechanism; keep the TTL at least as long as your maximum call duration (the default is three hours). Keep the TURN shared secret server-side; configure relay-only tests with your provider's documented TURN ports and firewall rules.
