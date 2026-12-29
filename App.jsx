@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Archive, ArchiveRestore, ArrowLeft, ArrowUpRight, Bell, Check, CheckCheck,
-  CircleHelp, Copy, File, FileText, Flag, Image, ImagePlus, Info, LogOut, Menu, MessageCircle, MoreHorizontal, Pin,
-  Mic, Paperclip, Phone, Plus, RefreshCw, Search, Send, Settings, ShieldCheck, Smile, Square, Trash2, UserRound, Users, Video, X,
+  Archive, ArchiveRestore, ArrowLeft, ArrowUpRight, Bell, Check, CheckCheck, Clock3,
+  CircleAlert, CircleHelp, Copy, File, FileText, Flag, Forward, Image, ImagePlus, Info, LogOut, Menu, MessageCircle,
+  MoreHorizontal, MoreVertical, Mic, Paperclip, Phone, Pin, PinOff, Plus, RefreshCw, RotateCw, Search, Send, Settings,
+  ShieldCheck, Smile, Square, Trash2, UserRound, Users, Video, X,
 } from 'lucide-react'
 import { createClient } from '@supabase/supabase-js'
 import { getApp, getApps, initializeApp } from 'firebase/app'
@@ -13,8 +14,8 @@ import pingrIcon from './assets/pingr-icon.png'
 import pingrWordmark from './assets/pingr-wordmark.png'
 import './calling/calling.css'
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
-const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim()
+const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim()
 const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -36,6 +37,8 @@ const DEFAULT_NOTIFICATION_PREFERENCES = {
   muted_conversation_ids: [],
 }
 const EMOJIS = ['😀', '😂', '🥰', '😍', '😊', '😎', '🥳', '😭', '👍', '❤️', '🔥', '🎉', '🙏', '✨', '👋', '🤔']
+const MESSAGE_REACTION_EMOJIS = ['❤️', '😂', '😮', '😢', '🙏', '👍', '🔥']
+const MESSAGE_SELECT = '*, profiles:sender_id(id, username, full_name, avatar_url), message_reactions(id, user_id, emoji), message_receipts(user_id, delivered_at, read_at), reply_message:messages!messages_reply_to_fkey(id, content, sender_id, profiles:sender_id(full_name, username)), my_deletion:message_deletions(message_id)'
 const GROUP_IMAGE_EXTENSIONS = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }
 const MESSAGE_PAGE_SIZE = 50
 const NOTIFICATION_PAGE_SIZE = 25
@@ -727,6 +730,12 @@ function App() {
   const [searching, setSearching] = useState(false)
   const [draft, setDraft] = useState('')
   const [replyTo, setReplyTo] = useState(null)
+  const [messageMenu, setMessageMenu] = useState(null)
+  const [forwardingMessage, setForwardingMessage] = useState(null)
+  const [forwardTargets, setForwardTargets] = useState([])
+  const [forwardBusy, setForwardBusy] = useState(false)
+  const [messageInfo, setMessageInfo] = useState(null)
+  const [pinnedMessage, setPinnedMessage] = useState(null)
   const [showInfo, setShowInfo] = useState(false)
   const [showNotificationPanel, setShowNotificationPanel] = useState(false)
   const [showGallery, setShowGallery] = useState(false)
@@ -776,6 +785,9 @@ function App() {
   const groupAvatarInputRef = useRef(null)
   const notificationPanelRef = useRef(null)
   const pullGestureRef = useRef(null)
+  const messageMenuRef = useRef(null)
+  const longPressTimerRef = useRef(null)
+  const forwardMessageIdsRef = useRef(new Map())
 
   useEffect(() => {
     if (!recordedVoice) { setVoicePreviewUrl(''); return }
@@ -810,6 +822,32 @@ function App() {
     }
   }, [showNotificationPanel])
 
+  useEffect(() => {
+    if (!messageMenu) return undefined
+    function closeMessageMenu(event) {
+      if (!messageMenuRef.current?.contains(event.target)) setMessageMenu(null)
+    }
+    function closeMessageMenuOnEscape(event) {
+      if (event.key === 'Escape') setMessageMenu(null)
+    }
+    document.addEventListener('pointerdown', closeMessageMenu)
+    document.addEventListener('keydown', closeMessageMenuOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeMessageMenu)
+      document.removeEventListener('keydown', closeMessageMenuOnEscape)
+    }
+  }, [messageMenu])
+
+  useEffect(() => {
+    setMessageMenu(null)
+    setReplyTo(null)
+    setMessageInfo(null)
+  }, [activeId])
+
+  const notify = useCallback((text) => {
+    setToast(text)
+    window.setTimeout(() => setToast(''), 3500)
+  }, [])
   const activeConversation = conversations.find((conversation) => conversation.id === activeId)
   const isPlatformAdmin = session?.user?.app_metadata?.platform_role === 'admin'
   const activeMember = activeConversation?.members?.find((member) => member.id !== session?.user?.id)
@@ -848,10 +886,6 @@ function App() {
       conversation.last_message?.content?.toLowerCase().includes(query.toLowerCase())
   }), [conversations, query, session?.user?.id])
 
-  const notify = useCallback((text) => {
-    setToast(text)
-    window.setTimeout(() => setToast(''), 3500)
-  }, [])
   function openSettingsPage() {
     const settingsUrl = new URL(import.meta.env.BASE_URL, window.location.origin)
     settingsUrl.hash = 'settings'
@@ -1816,11 +1850,18 @@ function App() {
     let syncTimer
     let syncInProgress = false
     let syncErrorReported = false
+    async function refreshPinnedBanner() {
+      const { data, error } = await supabase.from('messages').select(MESSAGE_SELECT)
+        .eq('conversation_id', activeId).is('deleted_at', null).is('my_deletion', null)
+        .eq('is_pinned', true).order('pinned_at', { ascending: false }).limit(1).maybeSingle()
+      if (error) { notify(error.message); return }
+      if (alive) setPinnedMessage(data || null)
+    }
     async function refreshRealtimeMessage(messageId) {
       if (!messageId || !alive) return
       const { data, error } = await supabase.from('messages')
-        .select('*, profiles:sender_id(id, username, full_name, avatar_url), message_reactions(id, user_id, emoji), message_receipts(user_id, read_at)')
-        .eq('id', messageId).eq('conversation_id', activeId).is('deleted_at', null).maybeSingle()
+        .select(MESSAGE_SELECT)
+        .eq('id', messageId).eq('conversation_id', activeId).is('deleted_at', null).is('my_deletion', null).maybeSingle()
       if (error) { notify(error.message); return }
       if (!alive) return
       if (!data) {
@@ -1834,13 +1875,20 @@ function App() {
         }
         return current.map((message) => message.id === messageId ? updatedMessage : message)
       })
+      if (updatedMessage.sender_id !== session.user.id) {
+        const receivedAt = new Date().toISOString()
+        const { error: receiptError } = await supabase.from('message_receipts')
+          .update({ delivered_at: receivedAt, read_at: receivedAt })
+          .eq('message_id', messageId).eq('user_id', session.user.id)
+        if (receiptError) notify(receiptError.message)
+      }
     }
     async function refreshRealtimeMessages(messageIds) {
       const ids = [...new Set(messageIds)].filter((id) => messagesRef.current.some((message) => message.id === id))
       if (!ids.length || !alive) return
       const { data, error } = await supabase.from('messages')
-        .select('*, profiles:sender_id(id, username, full_name, avatar_url), message_reactions(id, user_id, emoji), message_receipts(user_id, read_at)')
-        .eq('conversation_id', activeId).is('deleted_at', null).in('id', ids)
+        .select(MESSAGE_SELECT)
+        .eq('conversation_id', activeId).is('deleted_at', null).is('my_deletion', null).in('id', ids)
       if (error) { notify(error.message); return }
       if (!alive) return
       const refreshed = await addSignedAttachmentUrls(data || [], notify)
@@ -1861,8 +1909,8 @@ function App() {
     }
     async function loadMessages() {
       const { data, error } = await supabase.from('messages')
-        .select('*, profiles:sender_id(id, username, full_name, avatar_url), message_reactions(id, user_id, emoji), message_receipts(user_id, read_at)')
-        .eq('conversation_id', activeId).is('deleted_at', null)
+        .select(MESSAGE_SELECT)
+        .eq('conversation_id', activeId).is('deleted_at', null).is('my_deletion', null)
         .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(MESSAGE_PAGE_SIZE)
       if (error) {
         if (alive) setMessagesLoading(false)
@@ -1884,11 +1932,12 @@ function App() {
       const { error: readError } = await supabase.from('conversation_members').update({ last_read_at: new Date().toISOString() }).eq('conversation_id', activeId).eq('user_id', session.user.id)
       if (readError) notify(readError.message)
       else setConversations((current) => current.map((conversation) => conversation.id === activeId ? { ...conversation, unread: 0 } : conversation))
-      const unreadIds = page.filter((message) => message.sender_id !== session.user.id &&
-        !message.message_receipts?.some((receipt) => receipt.user_id === session.user.id && receipt.read_at)).map((message) => message.id)
-      if (unreadIds.length) {
-        const { error: receiptError } = await supabase.from('message_receipts').update({ read_at: new Date().toISOString() })
-          .eq('user_id', session.user.id).is('read_at', null).in('message_id', unreadIds)
+      const receivedIds = page.filter((message) => message.sender_id !== session.user.id).map((message) => message.id)
+      if (receivedIds.length) {
+        const receivedAt = new Date().toISOString()
+        const { error: receiptError } = await supabase.from('message_receipts')
+          .update({ delivered_at: receivedAt, read_at: receivedAt })
+          .eq('user_id', session.user.id).in('message_id', receivedIds)
         if (receiptError) notify(receiptError.message)
       }
     }
@@ -1898,8 +1947,8 @@ function App() {
       try {
         const latest = messagesRef.current.filter((message) => message.conversation_id === activeId).at(-1)
         let request = supabase.from('messages')
-          .select('*, profiles:sender_id(id, username, full_name, avatar_url), message_reactions(id, user_id, emoji), message_receipts(user_id, read_at)')
-          .eq('conversation_id', activeId).is('deleted_at', null)
+          .select(MESSAGE_SELECT)
+          .eq('conversation_id', activeId).is('deleted_at', null).is('my_deletion', null)
         if (latest) {
           request = request.or(`created_at.gt.${latest.created_at},and(created_at.eq.${latest.created_at},id.gt.${latest.id})`)
         }
@@ -1928,16 +1977,15 @@ function App() {
             ? { ...conversation, last_message: lastMessage, updated_at: lastMessage.created_at, unread: 0 }
             : conversation))
         }
-        const unreadIds = newRows.filter((message) => message.sender_id !== session.user.id &&
-          !message.message_receipts?.some((receipt) => receipt.user_id === session.user.id && receipt.read_at))
-          .map((message) => message.id)
-        if (unreadIds.length) {
+        const receivedIds = newRows.filter((message) => message.sender_id !== session.user.id).map((message) => message.id)
+        if (receivedIds.length) {
           const readAt = new Date().toISOString()
           const { error: memberError } = await supabase.from('conversation_members')
             .update({ last_read_at: readAt }).eq('conversation_id', activeId).eq('user_id', session.user.id)
           if (memberError) notify(memberError.message)
-          const { error: receiptError } = await supabase.from('message_receipts').update({ read_at: readAt })
-            .eq('user_id', session.user.id).is('read_at', null).in('message_id', unreadIds)
+          const { error: receiptError } = await supabase.from('message_receipts')
+            .update({ delivered_at: readAt, read_at: readAt })
+            .eq('user_id', session.user.id).in('message_id', receivedIds)
           if (receiptError) notify(receiptError.message)
         }
       } catch (error) {
@@ -1949,17 +1997,24 @@ function App() {
     }
     setMessages([])
     setHasOlderMessages(false)
+    setPinnedMessage(null)
+    void refreshPinnedBanner()
     loadMessages()
     syncTimer = window.setInterval(syncMissedMessages, 5000)
     const channel = supabase.channel(`messages-${activeId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'messages', filter: `conversation_id=eq.${activeId}` }, (payload) => {
         refreshRealtimeMessage(payload.new?.id || payload.old?.id)
+        if (payload.new?.is_pinned !== payload.old?.is_pinned) void refreshPinnedBanner()
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'message_reactions' }, (payload) => {
         queueMessageRefresh(payload.new?.message_id || payload.old?.message_id)
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'message_receipts' }, (payload) => {
         queueMessageRefresh(payload.new?.message_id || payload.old?.message_id)
+      })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'message_deletions', filter: `user_id=eq.${session.user.id}` }, (payload) => {
+        setMessages((current) => current.filter((message) => message.id !== payload.new?.message_id))
+        if (pinnedMessage?.id === payload.new?.message_id) void refreshPinnedBanner()
       })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') setConnectionStatus('connected')
@@ -2025,8 +2080,8 @@ function App() {
     setLoadingOlderMessages(true)
     try {
       const { data, error } = await supabase.from('messages')
-        .select('*, profiles:sender_id(id, username, full_name, avatar_url), message_reactions(id, user_id, emoji), message_receipts(user_id, read_at)')
-        .eq('conversation_id', conversationId).is('deleted_at', null)
+        .select(MESSAGE_SELECT)
+        .eq('conversation_id', conversationId).is('deleted_at', null).is('my_deletion', null)
         .or(`created_at.lt.${oldestMessage.created_at},and(created_at.eq.${oldestMessage.created_at},id.lt.${oldestMessage.id})`)
         .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(MESSAGE_PAGE_SIZE)
       if (error) { notify(error.message); return }
@@ -2048,6 +2103,53 @@ function App() {
     } finally {
       setLoadingOlderMessages(false)
     }
+  }
+
+  function showMessageMenu(message, event) {
+    if (event?.type === 'contextmenu') event.preventDefault()
+    setMessageMenu(message)
+  }
+
+  function clearMessageMenu() {
+    window.clearTimeout(longPressTimerRef.current)
+    longPressTimerRef.current = null
+    setMessageMenu(null)
+  }
+
+  async function jumpToMessage(messageId) {
+    if (!messageId) return
+    const conversationId = activeId
+    const visible = messagesRef.current.find((message) => message.id === messageId)
+    if (visible) {
+      document.getElementById(`message-${messageId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      return
+    }
+    const { data, error } = await supabase.from('messages').select(MESSAGE_SELECT)
+      .eq('id', messageId).eq('conversation_id', conversationId)
+      .is('deleted_at', null).is('my_deletion', null).maybeSingle()
+    if (error) { notify(error.message); return }
+    if (!data || activeIdRef.current !== conversationId) {
+      notify('The original message is no longer available in this conversation.')
+      return
+    }
+    const [hydrated] = await addSignedAttachmentUrls([data], notify)
+    setMessages((current) => current.some((message) => message.id === messageId)
+      ? current
+      : [...current, hydrated].sort((a, b) => new Date(a.created_at) - new Date(b.created_at) || a.id.localeCompare(b.id)))
+    requestAnimationFrame(() => document.getElementById(`message-${messageId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
+  }
+
+  async function showMessageInfo(message) {
+    setMessageInfo({ message, receipts: [], loading: true })
+    const { data, error } = await supabase.from('message_receipts')
+      .select('user_id, delivered_at, read_at, profiles:user_id(full_name, username)')
+      .eq('message_id', message.id)
+    if (error) {
+      notify(error.message)
+      setMessageInfo(null)
+      return
+    }
+    setMessageInfo({ message, receipts: data || [], loading: false })
   }
 
   async function copyMessage(message) {
@@ -2074,7 +2176,44 @@ function App() {
     setMessages((current) => current.map((item) => item.id === message.id
       ? { ...item, is_pinned: pinned, pinned_by: pinned ? session.user.id : null, pinned_at: pinned ? new Date().toISOString() : null }
       : item))
+    if (!pinned && pinnedMessage?.id === message.id) setPinnedMessage(null)
     notify(pinned ? 'Message pinned for everyone in this conversation.' : 'Message unpinned.')
+  }
+
+  async function deleteMessageForMe(message) {
+    const { error } = await supabase.rpc('delete_message_for_me', { target_message: message.id })
+    if (error) {
+      notify(error.message)
+      return
+    }
+    setMessages((current) => current.filter((item) => item.id !== message.id))
+    if (pinnedMessage?.id === message.id) setPinnedMessage(null)
+    await loadWorkspace()
+    notify('Message deleted for you.')
+  }
+
+  async function deleteMessageForEveryone(message) {
+    if (message.sender_id !== session.user.id) {
+      notify('Only the sender can delete this message for everyone.')
+      return
+    }
+    if (!window.confirm('Delete this message for everyone? This is available for 15 minutes after sending.')) return
+    const { error } = await supabase.rpc('delete_message_for_everyone', { target_message: message.id })
+    if (error) {
+      notify(error.message)
+      return
+    }
+    let attachmentCleanupError = null
+    if (message.attachment_path) {
+      const { error: storageError } = await supabase.storage.from('chat-files').remove([message.attachment_path])
+      attachmentCleanupError = storageError
+    }
+    setMessages((current) => current.filter((item) => item.id !== message.id))
+    if (pinnedMessage?.id === message.id) setPinnedMessage(null)
+    await loadWorkspace()
+    notify(attachmentCleanupError
+      ? `Message deleted, but its attachment could not be removed: ${attachmentCleanupError.message}`
+      : 'Message deleted for everyone.')
   }
 
   async function reportMessage(message) {
@@ -2100,9 +2239,9 @@ function App() {
     if (!term?.trim() || !activeId) return
     const conversationId = activeId
     const safeTerm = term.trim().replace(/[\\%_]/g, '\\$&')
-    const columns = '*, profiles:sender_id(id, username, full_name, avatar_url), message_reactions(id, user_id, emoji), message_receipts(user_id, read_at)'
+    const columns = MESSAGE_SELECT
     const { data: matches, error } = await supabase.from('messages')
-      .select(columns).eq('conversation_id', conversationId).is('deleted_at', null)
+      .select(columns).eq('conversation_id', conversationId).is('deleted_at', null).is('my_deletion', null)
       .ilike('content', `%${safeTerm}%`)
       .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1)
     if (error) { notify(error.message); return }
@@ -2110,11 +2249,11 @@ function App() {
     if (!match) { notify('No matching messages were found.'); return }
     const date = match.created_at
     const beforeQuery = supabase.from('messages').select(columns)
-      .eq('conversation_id', conversationId).is('deleted_at', null)
+      .eq('conversation_id', conversationId).is('deleted_at', null).is('my_deletion', null)
       .or(`created_at.lt.${date},and(created_at.eq.${date},id.lt.${match.id})`)
       .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(25)
     const afterQuery = supabase.from('messages').select(columns)
-      .eq('conversation_id', conversationId).is('deleted_at', null)
+      .eq('conversation_id', conversationId).is('deleted_at', null).is('my_deletion', null)
       .or(`created_at.gt.${date},and(created_at.eq.${date},id.gt.${match.id})`)
       .order('created_at', { ascending: true }).order('id', { ascending: true }).limit(25)
     const [{ data: before, error: beforeError }, { data: after, error: afterError }] = await Promise.all([beforeQuery, afterQuery])
@@ -2130,10 +2269,11 @@ function App() {
     if (!activeId) return
     const conversationId = activeId
     const { data, error } = await supabase.from('messages')
-      .select('id,content,created_at,attachment_url')
+      .select('id,content,created_at,attachment_url,my_deletion:message_deletions(message_id)')
       .eq('conversation_id', conversationId)
       .eq('type', 'image')
       .is('deleted_at', null)
+      .is('my_deletion', null)
       .order('created_at', { ascending: false })
       .limit(100)
     if (error) {
@@ -2459,6 +2599,7 @@ function App() {
       profiles: profile,
       message_reactions: [],
       message_receipts: [],
+      sendStatus: 'sending',
     }
     if (activeIdRef.current === conversationId) {
       setMessages((current) => [...current, optimisticMessage])
@@ -2481,8 +2622,13 @@ function App() {
       setDraft((current) => current === content ? '' : current)
       setReplyTo(null)
       setShowEmoji(false)
+      setMessages((current) => current.map((message) => message.id === messageId
+        ? { ...message, sendStatus: 'sent' }
+        : message))
     } catch (error) {
-      setMessages((current) => current.filter((message) => message.id !== messageId))
+      setMessages((current) => current.map((message) => message.id === messageId
+        ? { ...message, sendStatus: 'failed' }
+        : message))
       setConversations((current) => current.map((conversation) => {
         if (conversation.id !== conversationId || conversation.last_message?.id !== messageId) return conversation
         return {
@@ -2491,10 +2637,33 @@ function App() {
           updated_at: previousConversation?.updated_at || conversation.updated_at,
         }
       }))
-      notify(error.message || 'Message could not be sent. Please try again.')
+      notify(error.message || 'Message could not be sent. Tap retry to try again.')
     } finally {
       setBusy(false)
     }
+  }
+
+  async function retryMessage(message) {
+    if (busy || message.sender_id !== session.user.id || message.sendStatus !== 'failed') return
+    setBusy(true)
+    setMessages((current) => current.map((item) => item.id === message.id ? { ...item, sendStatus: 'sending' } : item))
+    const { error } = await supabase.from('messages').upsert({
+      id: message.id,
+      conversation_id: message.conversation_id,
+      sender_id: message.sender_id,
+      content: message.content,
+      type: message.type,
+      attachment_url: message.attachment_path || null,
+      reply_to: message.reply_to || null,
+      created_at: message.created_at,
+    }, { onConflict: 'id', ignoreDuplicates: true })
+    setBusy(false)
+    if (error) {
+      setMessages((current) => current.map((item) => item.id === message.id ? { ...item, sendStatus: 'failed' } : item))
+      notify(`Could not resend message: ${error.message}`)
+      return
+    }
+    setMessages((current) => current.map((item) => item.id === message.id ? { ...item, sendStatus: 'sent' } : item))
   }
 
   async function uploadFile(file) {
@@ -2506,19 +2675,65 @@ function App() {
     ]).has(uploadMimeType)
     if (!allowed) { notify('This file type is not supported.'); return false }
     if (file.size > 25 * 1024 * 1024) { notify('Files must be 25 MB or smaller.'); return false }
+    const conversationId = activeId
+    const messageId = crypto.randomUUID()
+    const createdAt = new Date().toISOString()
+    const previousConversation = conversations.find((conversation) => conversation.id === conversationId)
+    let optimisticMessage = null
     setBusy(true)
-    const path = `${session.user.id}/${activeId}/${crypto.randomUUID()}-${file.name.replace(/[^\w.-]/g, '_')}`
-    const { error: storageError } = await supabase.storage.from('chat-files').upload(path, file, { upsert: false, contentType: uploadMimeType })
-    if (storageError) { notify(storageError.message); setBusy(false); return false }
-    const kind = uploadMimeType.startsWith('image/') ? 'image' : uploadMimeType.startsWith('video/') ? 'video' : uploadMimeType.startsWith('audio/') ? 'audio' : 'file'
-    const { error } = await supabase.from('messages').insert({
-      conversation_id: activeId, sender_id: session.user.id,
-      content: file.name, type: kind, attachment_url: path,
-    })
-    setBusy(false)
-    if (error) notify(error.message)
-    else setShowAttach(false)
-    return !error
+    try {
+      const path = `${session.user.id}/${conversationId}/${crypto.randomUUID()}-${file.name.replace(/[^\w.-]/g, '_')}`
+      const { error: storageError } = await supabase.storage.from('chat-files').upload(path, file, { upsert: false, contentType: uploadMimeType })
+      if (storageError) throw storageError
+      const kind = uploadMimeType.startsWith('image/') ? 'image' : uploadMimeType.startsWith('video/') ? 'video' : uploadMimeType.startsWith('audio/') ? 'audio' : 'file'
+      const [signedMessage] = await addSignedAttachmentUrls([{
+        id: messageId,
+        conversation_id: conversationId,
+        sender_id: session.user.id,
+        content: file.name,
+        type: kind,
+        attachment_url: path,
+        created_at: createdAt,
+        profiles: profile,
+        message_reactions: [],
+        message_receipts: [],
+        sendStatus: 'sending',
+      }], notify)
+      optimisticMessage = { ...signedMessage, sendStatus: 'sending' }
+      if (activeIdRef.current === conversationId) setMessages((current) => [...current, optimisticMessage])
+      setConversations((current) => current.map((conversation) => conversation.id === conversationId
+        ? { ...conversation, last_message: optimisticMessage, updated_at: createdAt }
+        : conversation).sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at)))
+      const { error } = await supabase.from('messages').insert({
+        id: messageId,
+        conversation_id: conversationId,
+        sender_id: session.user.id,
+        content: file.name,
+        type: kind,
+        attachment_url: path,
+        created_at: createdAt,
+      })
+      if (error) throw error
+      setMessages((current) => current.map((message) => message.id === messageId ? { ...message, sendStatus: 'sent' } : message))
+      setShowAttach(false)
+      return true
+    } catch (error) {
+      if (optimisticMessage) {
+        setMessages((current) => current.map((message) => message.id === messageId ? { ...message, sendStatus: 'failed' } : message))
+        setConversations((current) => current.map((conversation) => {
+          if (conversation.id !== conversationId || conversation.last_message?.id !== messageId) return conversation
+          return {
+            ...conversation,
+            last_message: previousConversation?.last_message || null,
+            updated_at: previousConversation?.updated_at || conversation.updated_at,
+          }
+        }))
+      }
+      notify(error.message || 'The attachment could not be sent.')
+      return false
+    } finally {
+      setBusy(false)
+    }
   }
 
   function discardVoiceRecording() {
@@ -2597,21 +2812,35 @@ function App() {
 
   async function reactTo(message, emoji) {
     const ownReaction = message.message_reactions?.find((reaction) => reaction.user_id === session.user.id)
-    const result = ownReaction
-      ? await supabase.from('message_reactions').update({ emoji }).eq('id', ownReaction.id)
-      : await supabase.from('message_reactions').insert({ message_id: message.id, user_id: session.user.id, emoji })
-    if (result.error) { notify(result.error.message); return }
+    const previousReactions = message.message_reactions || []
+    const removeReaction = ownReaction?.emoji === emoji
+    const nextReactions = removeReaction
+      ? previousReactions.filter((reaction) => reaction.id !== ownReaction.id)
+      : ownReaction
+        ? previousReactions.map((reaction) => reaction.id === ownReaction.id ? { ...reaction, emoji } : reaction)
+        : [...previousReactions, { id: `pending-${message.id}-${session.user.id}`, message_id: message.id, user_id: session.user.id, emoji }]
+    setMessages((current) => current.map((item) => item.id === message.id
+      ? { ...item, message_reactions: nextReactions }
+      : item))
+    const result = removeReaction
+      ? await supabase.from('message_reactions').delete().eq('id', ownReaction.id)
+      : ownReaction
+        ? await supabase.from('message_reactions').update({ emoji }).eq('id', ownReaction.id)
+        : await supabase.from('message_reactions').insert({ message_id: message.id, user_id: session.user.id, emoji })
+    if (result.error) {
+      setMessages((current) => current.map((item) => item.id === message.id
+        ? { ...item, message_reactions: previousReactions }
+        : item))
+      notify(result.error.message)
+      return
+    }
+    if (messageMenu?.id === message.id) clearMessageMenu()
     const { data, error } = await supabase.from('messages')
-      .select('*, profiles:sender_id(id, username, full_name, avatar_url), message_reactions(id, user_id, emoji), message_receipts(user_id, read_at)')
+      .select(MESSAGE_SELECT).is('my_deletion', null)
       .eq('id', message.id).single()
     if (error) { notify(error.message); return }
     const [updatedMessage] = await addSignedAttachmentUrls([data], notify)
     setMessages((current) => current.map((item) => item.id === message.id ? updatedMessage : item))
-  }
-
-  async function deleteMessage(message) {
-    const { error } = await supabase.from('messages').update({ deleted_at: new Date().toISOString(), content: 'This message was deleted' }).eq('id', message.id)
-    if (error) notify(error.message)
   }
 
   async function editMessage(message) {
@@ -2622,27 +2851,59 @@ function App() {
   }
 
   async function forwardMessage(message) {
-    const target = window.prompt(`Forward to a conversation. Enter a contact username:\n${friends.map((friend) => `@${friend.username}`).join(', ')}`)
-    if (!target) return
-    const person = friends.find((friend) => friend.username.toLowerCase() === target.replace(/^@/, '').toLowerCase())
-    if (!person) { notify('That friend could not be found.'); return }
-    const { data: conversationId, error: dmError } = await supabase.rpc('get_or_create_dm', { other_user: person.id })
-    if (dmError) { notify(dmError.message); return }
-    let attachmentPath = null
-    if (message.attachment_path) {
-      const { data: file, error: downloadError } = await supabase.storage.from('chat-files').download(message.attachment_path)
-      if (downloadError) { notify(downloadError.message); return }
-      const filename = message.attachment_path.split('/').at(-1)?.replace(/[^\w.-]/g, '_') || crypto.randomUUID()
-      attachmentPath = `${session.user.id}/${conversationId}/${crypto.randomUUID()}-${filename}`
-      const { error: uploadError } = await supabase.storage.from('chat-files').upload(attachmentPath, file, { upsert: false })
-      if (uploadError) { notify(uploadError.message); return }
+    setForwardTargets([])
+    forwardMessageIdsRef.current.clear()
+    setForwardingMessage(message)
+    clearMessageMenu()
+  }
+
+  async function submitForwardMessage() {
+    if (!forwardingMessage || !forwardTargets.length || forwardBusy) return
+    const source = forwardingMessage
+    const targets = conversations.filter((conversation) => forwardTargets.includes(conversation.id))
+    setForwardBusy(true)
+    try {
+      for (const conversation of targets) {
+        let forwardedId = forwardMessageIdsRef.current.get(conversation.id)
+        if (!forwardedId) {
+          forwardedId = crypto.randomUUID()
+          forwardMessageIdsRef.current.set(conversation.id, forwardedId)
+        }
+        const { data: existing, error: existingError } = await supabase.from('messages')
+          .select('id').eq('id', forwardedId).maybeSingle()
+        if (existingError) throw existingError
+        if (existing) continue
+        let attachmentPath = null
+        if (source.attachment_path) {
+          const { data: file, error: downloadError } = await supabase.storage.from('chat-files').download(source.attachment_path)
+          if (downloadError) throw downloadError
+          const filename = source.attachment_path.split('/').at(-1)?.replace(/[^\w.-]/g, '_') || crypto.randomUUID()
+          attachmentPath = `${session.user.id}/${conversation.id}/${forwardedId}-${filename}`
+          const { error: uploadError } = await supabase.storage.from('chat-files').upload(attachmentPath, file, { upsert: true })
+          if (uploadError) throw uploadError
+        }
+        const { error } = await supabase.from('messages').insert({
+          id: forwardedId,
+          conversation_id: conversation.id,
+          sender_id: session.user.id,
+          content: source.content,
+          type: source.type,
+          attachment_url: attachmentPath,
+          forwarded_from: source.forwarded_from || source.id,
+          forwarded_sender_name: source.forwarded_sender_name || source.profiles?.full_name || source.profiles?.username || 'a Pingr user',
+        })
+        if (error) throw error
+      }
+      setForwardingMessage(null)
+      setForwardTargets([])
+      forwardMessageIdsRef.current.clear()
+      notify(`Message forwarded to ${targets.length} ${targets.length === 1 ? 'conversation' : 'conversations'}.`)
+      await loadWorkspace()
+    } catch (error) {
+      notify(`Could not forward the message: ${error.message}`)
+    } finally {
+      setForwardBusy(false)
     }
-    const { error } = await supabase.from('messages').insert({
-      conversation_id: conversationId, sender_id: session.user.id, content: message.content,
-      type: message.type, attachment_url: attachmentPath, forwarded_from: message.id,
-    })
-    if (error) notify(error.message)
-    else { notify(`Message forwarded to ${person.full_name}.`); loadWorkspace() }
   }
 
   async function signOut() {
@@ -3093,6 +3354,11 @@ function App() {
           <div className="chat-canvas" ref={chatCanvasRef} onTouchStart={handlePullTouchStart} onTouchMove={handlePullTouchMove} onTouchEnd={handlePullTouchEnd} onTouchCancel={cancelPullGesture}>
             {renderPullRefreshIndicator()}
             {hasOlderMessages && <button className="load-older-button" type="button" onClick={loadOlderMessages} disabled={loadingOlderMessages}>{loadingOlderMessages ? 'Loading…' : 'Load older messages'}</button>}
+            {pinnedMessage && <button type="button" className="pinned-message-banner" onClick={() => jumpToMessage(pinnedMessage.id)}>
+              <Pin size={15} />
+              <span><strong>Pinned message</strong><small>{pinnedMessage.content}</small></span>
+              <ArrowUpRight size={15} />
+            </button>}
             <div className="conversation-date"><span>CONVERSATION</span></div>
             {messagesLoading && <div className="message-skeleton-list" aria-label="Loading messages">
               {[0, 1, 2, 3].map((item) => <div key={item} className={`message-skeleton-row ${item % 2 ? 'message-skeleton-own' : ''}`}><span /></div>)}
@@ -3102,35 +3368,73 @@ function App() {
               const own = message.sender_id === session.user.id
               const previous = messages[index - 1]
               const grouped = previous?.sender_id === message.sender_id && new Date(message.created_at) - new Date(previous.created_at) < 300000
-              const delivered = own && message.message_receipts?.some((receipt) => receipt.user_id !== session.user.id)
-              const seen = own && message.message_receipts?.some((receipt) => receipt.user_id !== session.user.id && receipt.read_at)
+              const receipts = (message.message_receipts || []).filter((receipt) => receipt.user_id !== session.user.id)
+              const delivered = own && receipts.length > 0 && receipts.every((receipt) => receipt.delivered_at)
+              const seen = own && receipts.length > 0 && receipts.every((receipt) => receipt.read_at)
+              const reactionGroups = Object.values((message.message_reactions || []).reduce((groups, reaction) => {
+                if (!groups[reaction.emoji]) groups[reaction.emoji] = { emoji: reaction.emoji, count: 0, mine: false }
+                groups[reaction.emoji].count += 1
+                groups[reaction.emoji].mine ||= reaction.user_id === session.user.id
+                return groups
+              }, {}))
+              const showDeleteForEveryone = own && Date.now() - new Date(message.created_at).getTime() <= 15 * 60 * 1000
               return <React.Fragment key={message.id}>
                 {message.id === firstUnreadMessageId && <div className="unread-message-divider"><span>Unread messages</span></div>}
-                <div className={`message-line ${own ? 'message-own' : ''} ${grouped ? 'message-grouped' : ''}`} id={`message-${message.id}`}>
+                <div
+                  className={`message-line ${own ? 'message-own' : ''} ${grouped ? 'message-grouped' : ''} ${messageMenu?.id === message.id ? 'message-menu-open' : ''}`}
+                  id={`message-${message.id}`}
+                  onContextMenu={(event) => showMessageMenu(message, event)}
+                  onTouchStart={() => {
+                    window.clearTimeout(longPressTimerRef.current)
+                    longPressTimerRef.current = window.setTimeout(() => showMessageMenu(message), 550)
+                  }}
+                  onTouchMove={() => window.clearTimeout(longPressTimerRef.current)}
+                  onTouchEnd={() => window.clearTimeout(longPressTimerRef.current)}
+                  onTouchCancel={() => window.clearTimeout(longPressTimerRef.current)}
+                >
                 {!own && !grouped && <Avatar profile={message.profiles} size="tiny" className="message-avatar" />}
                 {!own && grouped && <span className="avatar-spacer" />}
                 <div className="message-content-wrap">
                   {!own && !grouped && <span className="message-sender">{message.profiles?.full_name || 'Member'}</span>}
-                  {message.reply_to && <div className="reply-quote">{(() => {
-                    const original = messages.find((item) => item.id === message.reply_to)
-                    return original ? `Replying to ${original.profiles?.full_name || 'a message'}: ${original.content}` : 'Replying to an earlier message'
-                  })()}</div>}
+                  {message.reply_to && <button type="button" className="reply-quote" onClick={() => jumpToMessage(message.reply_to)}>
+                    <strong>{message.reply_message?.profiles?.full_name || 'Replying to an earlier message'}</strong>
+                    <span>{message.reply_message?.content || 'Original message unavailable'}</span>
+                  </button>}
+                  {message.forwarded_from && <div className="forwarded-label"><Forward size={12} /> Forwarded from {message.forwarded_sender_name || 'a Pingr user'}</div>}
                   {message.is_pinned && <div className="message-pin-badge"><Pin size={12} /> Pinned for everyone</div>}
                   {message.type === 'image' && <a href={message.attachment_url} target="_blank" rel="noreferrer"><img className="message-image" src={message.attachment_url} alt={message.content} loading="lazy" decoding="async" /></a>}
                   {message.type === 'video' && <video className="message-video" src={message.attachment_url} controls preload="metadata" />}
                   {message.type === 'audio' && <audio src={message.attachment_url} controls />}
                   {message.type === 'file' && <a className="file-attachment" href={message.attachment_url} target="_blank" rel="noreferrer"><FileText size={20} /><span>{message.content}<small>Open attachment</small></span></a>}
                   {message.type === 'text' && <div className="message-bubble"><span>{message.content}</span>{message.edited_at && <small className="edited-label">edited</small>}</div>}
-                  <div className="message-meta"><time>{formatTime(message.created_at)}</time>{own && (seen ? <CheckCheck size={14} className="seen-check" /> : delivered ? <CheckCheck size={14} /> : <Check size={14} />)}</div>
-                  {message.message_reactions?.length > 0 && <div className="reaction-list">{message.message_reactions.map((reaction) => <button key={reaction.id} onClick={() => reactTo(message, reaction.emoji)}>{reaction.emoji}</button>)}</div>}
-                  <div className="message-hover-actions">
-                    <button title="Reply" aria-label="Reply" onClick={() => setReplyTo(message)}><MessageCircle size={14} /></button>
-                    <button title="React" aria-label="React" onClick={() => reactTo(message, '❤️')}><Smile size={14} /></button>
-                    <button title="Copy message" aria-label="Copy message" onClick={() => copyMessage(message)} disabled={!message.content}><Copy size={14} /></button>
-                    <button title={message.is_pinned ? 'Unpin message' : 'Pin message'} aria-label={message.is_pinned ? 'Unpin message' : 'Pin message'} onClick={() => toggleMessagePin(message)}><Pin size={14} /></button>
-                    <button title="Forward" aria-label="Forward" onClick={() => forwardMessage(message)}><ArrowUpRight size={14} /></button>
-                    {!own && <button title="Report message" aria-label="Report message" onClick={() => reportMessage(message)}><Flag size={14} /></button>}
-                    {own && <><button title="Edit" aria-label="Edit" onClick={() => editMessage(message)}><MoreHorizontal size={14} /></button><button title="Delete for everyone" aria-label="Delete for everyone" onClick={() => deleteMessage(message)}><X size={14} /></button></>}
+                  <div className="message-meta">
+                    <time dateTime={message.created_at}>{formatTime(message.created_at)}</time>
+                    {own && (message.sendStatus === 'sending'
+                      ? <Clock3 size={14} aria-label="Sending" />
+                      : message.sendStatus === 'failed'
+                        ? <CircleAlert size={14} className="message-failed-indicator" aria-label="Failed to send" />
+                        : seen
+                          ? <CheckCheck size={14} className="seen-check" aria-label="Read" />
+                          : delivered
+                            ? <CheckCheck size={14} aria-label="Delivered" />
+                            : <Check size={14} aria-label="Sent" />)}
+                  </div>
+                  {message.sendStatus === 'failed' && <button type="button" className="retry-message-button" onClick={() => retryMessage(message)} disabled={busy}><RotateCw size={13} /> Retry sending</button>}
+                  {reactionGroups.length > 0 && <div className="reaction-list">{reactionGroups.map((reaction) => <button className={reaction.mine ? 'reaction-own' : ''} key={reaction.emoji} title={reaction.mine ? 'Remove your reaction' : `${reaction.count} reactions`} onClick={() => reactTo(message, reaction.emoji)}>{reaction.emoji}<span>{reaction.count}</span></button>)}</div>}
+                  <div className="message-action-anchor" ref={messageMenu?.id === message.id ? messageMenuRef : null}>
+                    <button type="button" className="message-actions-trigger" title="Message actions" aria-label="Message actions" aria-haspopup="menu" aria-expanded={messageMenu?.id === message.id} onClick={() => messageMenu?.id === message.id ? clearMessageMenu() : setMessageMenu(message)}><MoreVertical size={17} /></button>
+                    {messageMenu?.id === message.id && <div className="message-actions-menu" role="menu" aria-label="Message actions">
+                      <div className="message-reaction-picker" aria-label="React with emoji">{MESSAGE_REACTION_EMOJIS.map((emoji) => <button key={emoji} type="button" role="menuitem" aria-label={`React ${emoji}`} onClick={() => reactTo(message, emoji)}>{emoji}</button>)}</div>
+                      <button type="button" role="menuitem" onClick={() => { setReplyTo(message); clearMessageMenu(); document.querySelector('.composer-input input')?.focus() }}><MessageCircle size={15} />Reply</button>
+                      <button type="button" role="menuitem" onClick={() => forwardMessage(message)}><Forward size={15} />Forward</button>
+                      <button type="button" role="menuitem" onClick={() => { void copyMessage(message); clearMessageMenu() }}><Copy size={15} />Copy</button>
+                      <button type="button" role="menuitem" onClick={() => { void toggleMessagePin(message); clearMessageMenu() }}>{message.is_pinned ? <PinOff size={15} /> : <Pin size={15} />}{message.is_pinned ? 'Unpin' : 'Pin'}</button>
+                      <button type="button" role="menuitem" onClick={() => { void showMessageInfo(message); clearMessageMenu() }}><Info size={15} />Message info</button>
+                      {own && message.type === 'text' && <button type="button" role="menuitem" onClick={() => { void editMessage(message); clearMessageMenu() }}><MoreHorizontal size={15} />Edit</button>}
+                      {!own && <button type="button" role="menuitem" onClick={() => { void reportMessage(message); clearMessageMenu() }}><Flag size={15} />Report</button>}
+                      <button type="button" role="menuitem" className="message-action-danger" onClick={() => { void deleteMessageForMe(message); clearMessageMenu() }}><Trash2 size={15} />Delete for me</button>
+                      {showDeleteForEveryone && <button type="button" role="menuitem" className="message-action-danger" onClick={() => { void deleteMessageForEveryone(message); clearMessageMenu() }}><X size={15} />Delete for everyone</button>}
+                    </div>}
                   </div>
                 </div>
                 </div>
@@ -3279,6 +3583,21 @@ function App() {
         onSwitchCamera={calling.switchCamera}
         onConfirmSafetyCode={calling.confirmSafetyCode}
       />
+      {forwardingMessage && <ForwardMessageModal
+        message={forwardingMessage}
+        conversations={conversations}
+        currentUserId={session.user.id}
+        selectedIds={forwardTargets}
+        busy={forwardBusy}
+        onToggle={(conversationId) => setForwardTargets((current) =>
+          current.includes(conversationId) ? current.filter((id) => id !== conversationId) : [...current, conversationId])}
+        onClose={() => { if (!forwardBusy) setForwardingMessage(null) }}
+        onSubmit={submitForwardMessage}
+      />}
+      {messageInfo && <MessageInfoModal
+        messageInfo={messageInfo}
+        onClose={() => setMessageInfo(null)}
+      />}
       {toast && <div className="toast"><span className="toast-check"><Check size={14} /></span>{toast}</div>}
       <nav className={`mobile-bottom-nav ${isPlatformAdmin ? 'mobile-bottom-nav-admin' : ''}`} aria-label="Mobile navigation">
         <button onClick={() => { setTab('chats'); setActiveId(null); setShowMobileMenu(false) }} className={tab === 'chats' ? 'mobile-nav-selected' : ''}><MessageCircle size={19} /><span>Chats</span>{unreadTotal > 0 && <i className="mobile-nav-badge">{unreadTotal}</i>}</button>
@@ -3290,6 +3609,68 @@ function App() {
       </nav>
     </main>
   )
+}
+
+function ForwardMessageModal({ message, conversations, currentUserId, selectedIds, busy, onToggle, onClose, onSubmit }) {
+  function conversationTitle(conversation) {
+    if (conversation.is_group) return conversation.name || 'Group conversation'
+    const person = conversation.members?.find((member) => member.id !== currentUserId)
+    return person?.full_name || person?.username || 'Direct conversation'
+  }
+
+  return <div className="modal-backdrop message-action-backdrop" onMouseDown={(event) => {
+    if (event.target === event.currentTarget && !busy) onClose()
+  }}>
+    <section className="message-action-modal forward-message-modal" role="dialog" aria-modal="true" aria-labelledby="forward-message-title">
+      <header className="modal-header">
+        <div><span className="eyebrow">SHARE A MESSAGE</span><h2 id="forward-message-title">Forward to…</h2></div>
+        <button type="button" className="icon-button" aria-label="Close forward dialog" onClick={onClose} disabled={busy}><X size={19} /></button>
+      </header>
+      <div className="forward-source-preview"><Forward size={15} /><span>{message.content}</span></div>
+      <div className="forward-conversation-list">
+        {conversations.map((conversation) => <label key={conversation.id} className={selectedIds.includes(conversation.id) ? 'forward-conversation-selected' : ''}>
+          <input type="checkbox" checked={selectedIds.includes(conversation.id)} onChange={() => onToggle(conversation.id)} disabled={busy} />
+          <span className="forward-conversation-avatar">{conversation.is_group ? <Users size={16} /> : conversationTitle(conversation).charAt(0).toUpperCase()}</span>
+          <span className="forward-conversation-copy"><strong>{conversationTitle(conversation)}</strong><small>{conversation.is_group ? 'Group' : 'Direct message'}</small></span>
+        </label>)}
+      </div>
+      {!conversations.length && <div className="empty-sidebar">No available conversations to forward to.</div>}
+      <footer className="modal-actions">
+        <button type="button" className="subtle-button" onClick={onClose} disabled={busy}>Cancel</button>
+        <button type="button" className="primary-button" onClick={onSubmit} disabled={!selectedIds.length || busy}>
+          <Forward size={15} />{busy ? 'Forwarding…' : `Forward${selectedIds.length ? ` (${selectedIds.length})` : ''}`}
+        </button>
+      </footer>
+    </section>
+  </div>
+}
+
+function MessageInfoModal({ messageInfo, onClose }) {
+  const { message, receipts, loading } = messageInfo
+  const timestamp = new Date(message.created_at)
+  return <div className="modal-backdrop message-action-backdrop" onMouseDown={(event) => {
+    if (event.target === event.currentTarget) onClose()
+  }}>
+    <section className="message-action-modal message-info-modal" role="dialog" aria-modal="true" aria-labelledby="message-info-title">
+      <header className="modal-header">
+        <div><span className="eyebrow">MESSAGE DETAILS</span><h2 id="message-info-title">Message info</h2></div>
+        <button type="button" className="icon-button" aria-label="Close message info" onClick={onClose}><X size={19} /></button>
+      </header>
+      <div className="message-info-preview"><p>{message.content}</p><time dateTime={message.created_at}>{timestamp.toLocaleString()}</time></div>
+      <div className="message-info-receipts">
+        <h3>Delivery status</h3>
+        {loading
+          ? <p className="muted">Loading delivery information…</p>
+          : receipts.length
+            ? receipts.map((receipt) => <div className="message-info-recipient" key={receipt.user_id}>
+              <span><strong>{receipt.profiles?.full_name || receipt.profiles?.username || 'Conversation member'}</strong><small>{receipt.delivered_at ? `Delivered ${new Date(receipt.delivered_at).toLocaleString()}` : 'Not delivered yet'}{receipt.read_at ? ` · Read ${new Date(receipt.read_at).toLocaleString()}` : ''}</small></span>
+              {receipt.read_at ? <CheckCheck size={17} className="seen-check" /> : receipt.delivered_at ? <CheckCheck size={17} /> : <Clock3 size={16} />}
+            </div>)
+            : <p className="muted">Delivery details will appear when the other participant receives the message.</p>}
+      </div>
+      <footer className="modal-actions"><button type="button" className="primary-button" onClick={onClose}>Done</button></footer>
+    </section>
+  </div>
 }
 
 function PublicProfileModal({ profile, isFriend, request, currentUserId, busy, onSend, onRespond, onUnfriend, onClose, onMessage }) {
