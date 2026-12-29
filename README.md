@@ -24,6 +24,7 @@ A responsive real-time messaging application built with React, Vite, Supabase Au
 - An in-chat gallery for up to 100 most recent shared images, with private signed downloads.
 - Realtime in-app notifications include unread counts, history, read/delete actions, timestamps, and conversation navigation.
 - Browser push notifications use Firebase Cloud Messaging and a service worker, with per-account device tokens, device management, and invalid-token cleanup.
+- One-to-one audio and video calls use WebRTC media and a separate, authenticated Socket.IO signaling service. The call service is optional until deployed and configured.
 - Notification preferences cover in-app alerts, direct messages, browser push, message sounds, group activity, message previews, muted conversations, and Do Not Disturb.
 - Chat history shows an unread divider and message loading skeletons; connection status reflects the Realtime channel state.
 - Messages appear optimistically while sending. Realtime refreshes only changed messages, with a five-second active-chat sync as a fallback if a Realtime event is missed.
@@ -86,6 +87,8 @@ A responsive real-time messaging application built with React, Vite, Supabase Au
    VITE_FIREBASE_MESSAGING_SENDER_ID=your-firebase-sender-id
    VITE_FIREBASE_APP_ID=your-firebase-web-app-id
    VITE_FIREBASE_VAPID_KEY=your-web-push-vapid-public-key
+   VITE_CALL_SIGNALING_URL=https://your-call-service.example.com
+   VITE_CALL_RINGTONE_URL=
    ```
 
    The Firebase web configuration and VAPID public key are intended for the frontend. Never add a Firebase service-account private key, Supabase `service_role` key, or webhook secret to these `VITE_` variables or any frontend file.
@@ -100,7 +103,7 @@ A responsive real-time messaging application built with React, Vite, Supabase Au
 
 ## Configuration and deployment
 
-Run `npm run build` to generate the static site in `dist/`. Deploy `dist/` to any static host (for example, Vercel, Netlify, or Cloudflare Pages), set the `VITE_SUPABASE_*` and `VITE_FIREBASE_*` environment variables in the host, deploy the Edge Functions, and configure the Supabase Site URL and redirect allow list to your production domain. The host should serve `index.html` for the root route.
+Run `npm run build` to generate the static site in `dist/`. Deploy `dist/` to any static host (for example, Vercel, Netlify, or Cloudflare Pages), set the `VITE_SUPABASE_*`, `VITE_FIREBASE_*`, and `VITE_CALL_SIGNALING_URL` build variables in the host, deploy the Edge Functions, and configure the Supabase Site URL and redirect allow list to your production domain. The host should serve `index.html` for the root route.
 
 ### Firebase browser push notifications
 
@@ -109,6 +112,20 @@ Run `npm run build` to generate the static site in `dist/`. Deploy `dist/` to an
 3. In Supabase **Database → Webhooks**, create an `INSERT` webhook for `public.notifications` targeting `https://<project-ref>.supabase.co/functions/v1/notification-push`. Send the database webhook's standard record payload and add the request header `x-notification-webhook-secret` with the same secret value as `NOTIFICATION_WEBHOOK_SECRET`. This server-to-server webhook is what sends messages while a browser is closed; the endpoint does not accept unauthenticated browser requests.
 4. Deploy the site over HTTPS. On a signed-in device, open **Settings → Notifications → Enable notifications** and accept the browser prompt. Permission is requested only after this explicit action; if previously denied, change the browser's site permission first. A separate `push_subscriptions` record is maintained for each device; the notification settings page lists devices and lets you remove other registered devices. Signing out unregisters the current device, and FCM `UNREGISTERED` responses remove expired tokens.
 5. Test with two accounts/devices: enable push on multiple devices, send private and group messages while the recipient is backgrounded, and verify in-app updates, unread count, read/delete actions, navigation, group mute, Do Not Disturb, and preview privacy. Also test a denied browser permission (it should not reprompt), sign-out/sign-in token cleanup, and an expired token in a non-production Firebase project. Confirm the webhook is active and inspect Edge Function logs if delivery fails. The service worker is [`public/firebase-messaging-sw.js`](./public/firebase-messaging-sw.js).
+
+### Audio and video calling
+
+Calling adds a separate Node.js signaling service; the existing static-site workflow and Supabase schema/authentication remain unchanged. The service uses authenticated Supabase sessions, authorizes calls only between accepted contacts who have not blocked one another, and keeps call state and temporary SDP/ICE signaling in memory only. Do not add a calling migration or a second database.
+
+1. Deploy [`signaling/`](./signaling/) to a Node.js 20+ host that supports long-lived WebSocket connections. GitHub Pages and other static hosts cannot run this server. Install and start it from that directory with `npm ci`, `npm test`, and `npm start`.
+2. Set the signaling service's environment variables in the host's secret/configuration manager. Copy [`signaling/.env.example`](./signaling/.env.example) as a checklist. `SUPABASE_URL` and `SUPABASE_ANON_KEY` identify the existing project; `SUPABASE_SERVICE_ROLE_KEY` is required **only on the server** so call authorization can check both users' friendship and block rows. Never put the service-role key in the frontend, Git, client environment variables, logs, or this repository. Restrict `WEB_ORIGINS` to the exact HTTPS website origin(s).
+3. Configure HTTPS and WSS at the Node host or reverse proxy, and forward `X-Forwarded-Proto: https` to the service. Assign a hostname such as `calls.shishirgtm.com.np`, set that URL as `VITE_CALL_SIGNALING_URL` in the website host's **build-time** environment, and redeploy the static site. For GitHub Pages, add the URL as the repository Actions variable `VITE_CALL_SIGNALING_URL`; calls stay disabled when it is absent. `VITE_CALL_RINGTONE_URL` is an optional browser-accessible audio URL; otherwise the app generates a short ringtone.
+4. STUN is configured by default. For networks that block direct connectivity, configure a coturn-compatible TURN service and set `TURN_URL`, optional `TURN_URL_TLS`, `TURN_SHARED_SECRET`, and `TURN_TTL_SECONDS` on the signaling host. The server creates short-lived per-user TURN credentials using coturn's REST shared-secret mechanism; keep the TTL at least as long as your maximum call duration (the default is three hours). Keep the TURN shared secret server-side; configure relay-only tests with your provider's documented TURN ports and firewall rules.
+5. Test with two authenticated friend accounts in separate browsers/devices: verify invitation, accept, decline, missed timeout, microphone/camera permissions and controls, camera switch, disconnect/recovery, and confirm the selected ICE candidate pair is relayed when testing TURN (for example, in `chrome://webrtc-internals` or the browser's WebRTC diagnostics). `npm test` in `signaling/` covers server-side credential and signaling-input checks; it does not replace real two-device media, browser-permission, or TURN testing.
+
+Media is protected by WebRTC DTLS-SRTP. The signaling service relays temporary SDP and ICE candidates, but never receives the raw media stream or stores private media keys or recordings. The in-call safety code is derived from the two peers' DTLS certificate fingerprints; compare it with the other person over a separate trusted channel to detect signaling interception. Clicking the confirmation button records only the local device's confirmation and does **not** prove the other participant checked it. This project does not claim independently verified end-to-end encryption or persistent identity-key verification. Calls require HTTPS/WSS, a trusted signaling host, and properly configured TURN for restrictive networks.
+
+The browser must be open and connected to receive an incoming call; closed or offline accounts are reported as unavailable. Incoming-call push wake-up and call history are not implemented.
 
 The database continues to generate notifications from the existing server-side message, friend-request, and group-membership triggers. Friend-request acceptance now also creates an activity notification. Notification rows cannot be inserted by ordinary authenticated clients; additional account or system announcements must be created by trusted server-side code, after validating the event and recipient. Notification preferences and token rows use RLS; FCM credentials and token registration are handled by Edge Functions.
 
@@ -120,7 +137,7 @@ The site includes a canonical URL, descriptive page and social metadata, WebAppl
 
 ### Cloudflare Pages
 
-Use the project root as the **Root directory**, `npm run build` as the **Build command**, and `dist` as the **Build output directory**. In the Pages project settings, add `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and all five `VITE_FIREBASE_*` web configuration variables as build environment variables for Production (and Preview if needed). Vite embeds these values during the build, so trigger a new deployment whenever they change. Do not rely on the local `.env` file; it is excluded from deployment.
+Use the project root as the **Root directory**, `npm run build` as the **Build command**, and `dist` as the **Build output directory**. In the Pages project settings, add `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, all five `VITE_FIREBASE_*` web configuration variables, and `VITE_CALL_SIGNALING_URL` as build environment variables for Production (and Preview if needed). Vite embeds these values during the build, so trigger a new deployment whenever they change. Do not rely on the local `.env` file; it is excluded from deployment.
 
 The deployed branch must include `index.html`, `package.json`, `package-lock.json`, and the complete `src/` directory, including the case-sensitive paths `src/main.jsx`, `src/App.jsx`, and `src/styles.css`. If Cloudflare reports that `/src/main.jsx` cannot be resolved while the local build succeeds, check that the latest commit includes these files and that the Pages root directory points to this project root.
 
@@ -128,11 +145,11 @@ The deployed branch must include `index.html`, `package.json`, `package-lock.jso
 
 The included GitHub Actions workflow automatically builds and deploys the app when a commit is pushed to `main` or `master`—including commits made by uploading files through GitHub. Upload the project source (not `node_modules`, `.env`, or `dist`) and keep the frontend `package.json`, `package-lock.json`, and `index.html` together in the repository root or in one uploaded project folder. The workflow selects the app package by its `build` script and frontend files, and can move root-level `App.jsx`, `main.jsx`, and `styles.css` into `src/` when needed.
 
-Add `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and the five `VITE_FIREBASE_*` values as repository Actions secrets under **Settings → Secrets and variables → Actions**. Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. This site is served from the custom domain root, so Vite uses `base: '/'` and generates `/assets/...` URLs. Add the production site URL to the Supabase Auth site's URL and redirect allow list.
+Add `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and the five `VITE_FIREBASE_*` values as repository Actions secrets under **Settings → Secrets and variables → Actions**. Add `VITE_CALL_SIGNALING_URL` as an Actions **variable** (not a secret); calling remains disabled if it is unset. Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. This site is served from the custom domain root, so Vite uses `base: '/'` and generates `/assets/...` URLs. Add the production site URL to the Supabase Auth site's URL and redirect allow list.
 
 The project SQL installs the database tables, indexes, profile/signup triggers, private username lookup table for the Edge Function, RPCs, notifications, storage buckets, realtime publication entries, and row-level security policies. The latest notification migration adds a separate direct-message preference, device labels/management, a partial unread index, and full replica identity so Realtime updates can distinguish a read-state change from push-delivery metadata updates. Review and test schema changes in a non-production Supabase project before deploying them to production.
 
-The GitHub Pages workflow builds only the frontend; it does not apply SQL migrations or deploy Supabase Edge Functions. Keep the complete `supabase/schema.sql`, `supabase/migrations/`, and `supabase/functions/` directories in the source repository, apply each new migration to the linked Supabase project, and deploy the functions using the CLI commands above. The checked GitHub `main` tree currently has no `supabase/` directory, so those backend sources still need to be added to that repository before the backend can be maintained from GitHub.
+The GitHub Pages workflow builds only the frontend; it does not apply SQL migrations or deploy Supabase Edge Functions. Keep the complete `supabase/schema.sql`, `supabase/migrations/`, and `supabase/functions/` directories in the source repository, apply each new migration to the linked Supabase project, and deploy the functions using the CLI commands above. Backend changes must be applied to the linked Supabase project separately from the frontend deployment.
 
 ## Notes and current boundaries
 
@@ -142,5 +159,5 @@ The GitHub Pages workflow builds only the frontend; it does not apply SQL migrat
 - Group invitations are reported as notifications; accepting or declining invitations remains part of the existing group membership workflow.
 - Private attachment downloads use short-lived signed URLs and Storage RLS; chat files are not publicly readable.
 - Platform admin actions are available only after the additive admin migration, Edge Function deployment, and trusted app-metadata assignment above. Per-user archives require the archive migration listed in Setup.
-- This app has no audio/video calling or WebRTC. Existing voice messages and audio/video file attachments are messaging features and are retained.
+- Audio/video calling requires deploying the separate `signaling/` service, configuring the frontend URL, and completing real two-device and TURN verification. Existing voice messages and audio/video file attachments remain messaging features.
 - Add rate limits and production email controls in Supabase Auth, configure backups, and validate deployment redirect URLs before launch.
