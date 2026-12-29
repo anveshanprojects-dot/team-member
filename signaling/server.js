@@ -21,6 +21,14 @@ export function normalizeDeclineReason(reason) {
   return 'declined'
 }
 
+export function normalizeSupabaseConfig(env) {
+  return {
+    url: env.SUPABASE_URL?.trim() || '',
+    anonKey: env.SUPABASE_ANON_KEY?.trim() || '',
+    serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '',
+  }
+}
+
 export function createTurnCredentials(userId, sharedSecret, ttlSeconds = 10800, now = Date.now()) {
   if (!isUuid(userId) || typeof sharedSecret !== 'string' || sharedSecret.length < 32) {
     throw new Error('A valid user ID and a TURN shared secret of at least 32 characters are required.')
@@ -95,9 +103,7 @@ function getTokenExpiration(token) {
 }
 
 export function createCallServer({ env = process.env } = {}) {
-  const supabaseUrl = env.SUPABASE_URL
-  const supabaseAnonKey = env.SUPABASE_ANON_KEY
-  const serviceRoleKey = env.SUPABASE_SERVICE_ROLE_KEY
+  const { url: supabaseUrl, anonKey: supabaseAnonKey, serviceRoleKey } = normalizeSupabaseConfig(env)
   if (!supabaseUrl || !supabaseAnonKey || !serviceRoleKey) {
     throw new Error('SUPABASE_URL, SUPABASE_ANON_KEY, and SUPABASE_SERVICE_ROLE_KEY are required.')
   }
@@ -205,7 +211,11 @@ export function createCallServer({ env = process.env } = {}) {
     if (typeof token !== 'string' || token.length > 8192) return null
     try {
       const { data, error } = await authClient.auth.getUser(token)
-      return error || !data.user?.id ? null : data.user
+      if (error) {
+        console.error(`Signaling session validation failed with status ${error.status || 'unknown'}.`)
+        return null
+      }
+      return !data.user?.id ? null : data.user
     } catch (error) {
       console.error(`Could not validate signaling session: ${error.message}`)
       return null
@@ -285,7 +295,7 @@ export function createCallServer({ env = process.env } = {}) {
     else recent.count += 1
     const user = await getAuthenticatedUser(socket.handshake.auth?.token)
     if (!user) {
-      next(new Error('A valid signed-in Pingr session is required.'))
+      next(new Error('The call service could not verify your Pingr session. Refresh the page or sign in again.'))
       return
     }
     socket.data.user = { id: user.id }
