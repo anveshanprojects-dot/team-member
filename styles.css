@@ -1312,11 +1312,22 @@ html[data-theme=dark] .image-gallery-grid a { background: #172638; }
 .notification-delete-button { flex: 0 0 30px; }
 .notification-push-setting { gap: 10px; }
 .notification-push-setting .primary-button, .notification-push-setting .subtle-button { min-height: 34px; flex: 0 0 auto; padding-inline: 10px; font-size: 10px; }
+.notification-push-title-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.notification-push-title-row strong { color: #405048; font-size: 10px; font-weight: 600; }
+.push-status-pill { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px; font-size: 9px; font-weight: 700; line-height: 1.3; }
+.push-status-enabled { color: #1b6b45; background: #e6f5ec; }
+.push-status-disabled { color: #5b6b64; background: #edf1ef; }
+.push-status-blocked { color: #a34c44; background: #fff0ef; }
 .notification-permission-note { padding: 10px 12px; color: #8a5b25; border: 1px solid #f1e0c3; border-radius: 8px; background: #fff9ee; font-size: 10px; line-height: 1.5; }
 .registered-push-devices { padding-top: 16px; }
 .registered-push-devices-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--ink); font-size: 10px; font-weight: 600; }
+.registered-push-devices-actions { display: flex; align-items: center; gap: 6px; }
 .registered-push-devices-heading .subtle-button { min-height: 28px; padding-inline: 9px; font-size: 9px; }
 .registered-push-devices-empty { padding: 14px 0; color: var(--muted); font-size: 10px; }
+html[data-theme=dark] .notification-push-title-row strong { color: #e1ece5; }
+html[data-theme=dark] .push-status-enabled { color: #a8e1bf; background: #1d392c; }
+html[data-theme=dark] .push-status-disabled { color: #b0bdb5; background: #223029; }
+html[data-theme=dark] .push-status-blocked { color: #ffaaa3; background: #452b2d; }
 .notification-dnd-block { border-bottom: 1px solid var(--line); }
 .notification-dnd-block .setting-option { border-bottom: 0; }
 .notification-dnd-block .settings-field { margin: 0 0 15px; }
