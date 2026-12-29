@@ -13,8 +13,8 @@ import pingrIcon from './assets/pingr-icon.png'
 import pingrWordmark from './assets/pingr-wordmark.png'
 import './calling/calling.css'
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
-const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim()
+const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim()
 const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
