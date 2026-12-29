@@ -358,8 +358,8 @@ export function useCalling({ session, supabase, notify, resolvePeer }) {
       if (!result?.ok) {
         if (pendingInvite.cancelled) return
         const status = result?.code || 'unavailable'
-        if (status === 'busy') notify(callStatusMessage('busy'))
-        else if (status === 'unavailable') notify(callStatusMessage('unavailable'))
+        if (status === 'busy') notify(result?.message || callStatusMessage('busy'))
+        else if (status === 'unavailable') notify(result?.message || callStatusMessage('unavailable'))
         else notify(result?.message || 'The call could not be started.')
         cleanupCall()
         return
