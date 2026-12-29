@@ -24,7 +24,6 @@ export function normalizeDeclineReason(reason) {
 export function normalizeSupabaseConfig(env) {
   return {
     url: env.SUPABASE_URL?.trim() || '',
-    anonKey: env.SUPABASE_ANON_KEY?.trim() || '',
     serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '',
   }
 }
@@ -103,9 +102,9 @@ function getTokenExpiration(token) {
 }
 
 export function createCallServer({ env = process.env } = {}) {
-  const { url: supabaseUrl, anonKey: supabaseAnonKey, serviceRoleKey } = normalizeSupabaseConfig(env)
-  if (!supabaseUrl || !supabaseAnonKey || !serviceRoleKey) {
-    throw new Error('SUPABASE_URL, SUPABASE_ANON_KEY, and SUPABASE_SERVICE_ROLE_KEY are required.')
+  const { url: supabaseUrl, serviceRoleKey } = normalizeSupabaseConfig(env)
+  if (!supabaseUrl || !serviceRoleKey) {
+    throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required.')
   }
   const sharedSecret = env.TURN_SHARED_SECRET || ''
   if ((env.TURN_URL || env.TURN_URL_TLS) && sharedSecret.length < 32) {
@@ -113,9 +112,6 @@ export function createCallServer({ env = process.env } = {}) {
   }
 
   const allowedOrigins = getAllowedOrigins(env)
-  const authClient = createClient(supabaseUrl, supabaseAnonKey, {
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-  })
   const adminClient = createClient(supabaseUrl, serviceRoleKey, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   })
@@ -210,14 +206,15 @@ export function createCallServer({ env = process.env } = {}) {
   async function getAuthenticatedUser(token) {
     if (typeof token !== 'string' || token.length > 8192) return null
     try {
-      const { data, error } = await authClient.auth.getUser(token)
+      const { data, error } = await adminClient.auth.getUser(token)
       if (error) {
-        console.error(`Signaling session validation failed with status ${error.status || 'unknown'}.`)
+        const code = typeof error.code === 'string' ? error.code : 'unknown'
+        console.error(`Signaling session validation failed with status ${error.status || 'unknown'} and code ${code}.`)
         return null
       }
       return !data.user?.id ? null : data.user
     } catch (error) {
-      console.error(`Could not validate signaling session: ${error.message}`)
+      console.error(`Could not validate signaling session: ${error.name || 'unknown error'}.`)
       return null
     }
   }

@@ -14,8 +14,6 @@ services:
         value: https://shishirgtm.com.np
       - key: SUPABASE_URL
         sync: false
-      - key: SUPABASE_ANON_KEY
-        sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
       - key: TURN_URL

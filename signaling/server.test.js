@@ -22,11 +22,9 @@ test('preserves the busy status when an incoming call is declined automatically'
 test('trims whitespace from Supabase server configuration values', () => {
   assert.deepEqual(normalizeSupabaseConfig({
     SUPABASE_URL: ' https://project.supabase.co\n',
-    SUPABASE_ANON_KEY: '\npublic-key ',
     SUPABASE_SERVICE_ROLE_KEY: ' service-key\n',
   }), {
     url: 'https://project.supabase.co',
-    anonKey: 'public-key',
     serviceRoleKey: 'service-key',
   })
 })
@@ -71,7 +69,6 @@ test('exposes health and protects ICE configuration from unauthenticated callers
     env: {
       NODE_ENV: 'development',
       SUPABASE_URL: 'https://project.supabase.co',
-      SUPABASE_ANON_KEY: 'public-anon-key',
       SUPABASE_SERVICE_ROLE_KEY: 'server-only-key',
     },
   })
