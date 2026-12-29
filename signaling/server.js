@@ -15,6 +15,12 @@ export function isUuid(value) {
   return typeof value === 'string' && UUID_PATTERN.test(value)
 }
 
+export function normalizeDeclineReason(reason) {
+  if (reason === 'media-error') return 'unavailable'
+  if (reason === 'busy') return 'busy'
+  return 'declined'
+}
+
 export function createTurnCredentials(userId, sharedSecret, ttlSeconds = 10800, now = Date.now()) {
   if (!isUuid(userId) || typeof sharedSecret !== 'string' || sharedSecret.length < 32) {
     throw new Error('A valid user ID and a TURN shared secret of at least 32 characters are required.')
@@ -412,7 +418,7 @@ export function createCallServer({ env = process.env } = {}) {
         acknowledge(callback, { ok: false })
         return
       }
-      const reason = payload?.reason === 'media-error' ? 'unavailable' : 'declined'
+      const reason = normalizeDeclineReason(payload?.reason)
       clearCall(call, 'call:declined', { reason }, [call.callerSocketId])
       acknowledge(callback, { ok: true })
     })
