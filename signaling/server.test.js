@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createCallServer, createTurnCredentials, isUuid, validateSignalPayload } from './server.js'
+import { createCallServer, createTurnCredentials, isUuid, normalizeDeclineReason, validateSignalPayload } from './server.js'
 import { createSafetyCode } from '../src/calling/safetyCode.js'
 
 const userId = 'c8c0f375-2faf-4c80-aeb3-9ebaa8c888a8'
@@ -10,6 +10,13 @@ test('validates UUIDs for authenticated call participants', () => {
   assert.equal(isUuid(userId), true)
   assert.equal(isUuid('not-a-user'), false)
   assert.equal(isUuid(''), false)
+})
+
+test('preserves the busy status when an incoming call is declined automatically', () => {
+  assert.equal(normalizeDeclineReason('busy'), 'busy')
+  assert.equal(normalizeDeclineReason('media-error'), 'unavailable')
+  assert.equal(normalizeDeclineReason('declined'), 'declined')
+  assert.equal(normalizeDeclineReason('unexpected'), 'declined')
 })
 
 test('creates an expiring coturn credential bound to the authenticated user', () => {
