@@ -2,7 +2,7 @@ services:
   - type: web
     name: pingr-call-signaling
     runtime: node
-    plan: starter
+    plan: free
     rootDir: signaling
     buildCommand: npm ci
     startCommand: npm start
